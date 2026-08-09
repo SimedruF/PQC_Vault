@@ -4,21 +4,22 @@ A secure wallet application using Dear ImGui with advanced post-quantum cryptogr
 
 ## 🔐 Security Features
 
-- **Post-Quantum Cryptography**: Uses Kyber-768 algorithm from liboqs
-- **Enhanced Security v2.0**: Multi-layer encryption with AES-256-GCM + Kyber
+- **Post-Quantum Cryptography**: Uses NIST-standardized ML-KEM-768 from liboqs
+- **Enhanced Login Security v4**: ML-KEM-768 with AES-256-GCM and independent nonces
 - **Quantum-Safe**: Resistant to attacks from quantum computers  
 - **Encrypted Storage**: All passwords encrypted with Scrypt key derivation
 - **Multi-User Support**: Each user has unique quantum-safe key pairs
-- **Encrypted Archives**: Secure file storage with post-quantum encryption
+- **Encrypted Archives**: Password-based AES-256-GCM authenticated storage
 - **Authentication Tags**: Integrity verification prevents file tampering
 - **Restrictive Permissions**: File system level protection (600/700 permissions)
+- **Memory Hygiene**: Session secrets use non-copyable RAII storage and explicit zeroization
 
 ## ✅ Status: FULLY FUNCTIONAL & SECURITY ENHANCED
 
 - ✅ GUI application with Dear ImGui (docking branch)
 - ✅ **ENHANCED**: Multi-layer security implementation (v2.0)
 - ✅ First-time setup for password creation with strong key derivation
-- ✅ Kyber-768 + AES-256-GCM encryption implementation
+- ✅ ML-KEM-768 + AES-256-GCM login protection
 - ✅ Login authentication with enhanced encrypted passwords
 - ✅ Multi-user support with dropdown selection
 - ✅ **WORKING**: Encrypted archives for secure file storage
@@ -46,22 +47,41 @@ A secure wallet application using Dear ImGui with advanced post-quantum cryptogr
 - **Accessibility**: Adjustable sizing for better readability
 - **Cross-Platform**: Works on Linux, macOS, and Windows
 
-## �️ Security Improvements v2.0
+## Security Improvements v4
 
 ### Enhanced Encryption Stack
 - **Key Derivation**: Scrypt with strong parameters (N=32768, r=8, p=1)
-- **Secret Key Protection**: AES-256-GCM encryption of Kyber secret keys
-- **Double Password Encryption**: Kyber + AES layers for maximum security
+- **KEM Standard**: ML-KEM-768 as standardized by NIST FIPS 203
+- **Secret Key Protection**: AES-256-GCM encryption of ML-KEM secret keys
 - **Authentication Tags**: Integrity verification prevents tampering
-- **Random Salt & IV**: Unique cryptographic parameters per user
+- **Random Salt & Nonces**: Unique salt and independent 96-bit GCM nonces per user
 - **File Permissions**: Restrictive OS-level access control
+
+### Secret Management in Memory
+
+- Password owners use `SecureMemory::SecureString`, which overwrites occupied bytes
+  before replacement, logout, and destruction.
+- ImGui password buffers are wiped after submission, cancellation, window closure,
+  logout, and application shutdown.
+- The credential manager no longer caches or displays plaintext passwords after
+  verification.
+- Archive lists contain metadata only; decrypted payloads remain in one archive
+  owner and preview copies are wiped when closed.
+- Derived keys, KEM secrets, decrypted serialization buffers, and temporary preview
+  buffers are explicitly cleansed on success and error paths.
+- Decrypted file bytes are no longer printed in diagnostic logs.
+
+Explicit zeroization reduces the lifetime of recoverable secrets, but it cannot
+protect them from an attacker that already controls the running process or operating
+system. Copying a secret to the system clipboard also moves it outside the
+application's memory-cleanup boundary.
 
 ### Security Comparison
 
 | Feature | Version 1.0 | Version 2.0 |
 |---------|-------------|-------------|
 | Secret Key Storage | ❌ Plaintext | ✅ AES-256-GCM Encrypted |
-| Password Encryption | ❌ XOR only | ✅ Kyber + AES-256-GCM |
+| Password Encryption | ❌ XOR only | ✅ ML-KEM-768 + AES-256-GCM |
 | Key Derivation | ❌ None | ✅ Scrypt (Strong params) |
 | Integrity Check | ❌ None | ✅ Authentication Tags |
 | Salt/IV | ❌ None | ✅ Random per user |
@@ -74,30 +94,30 @@ A secure wallet application using Dear ImGui with advanced post-quantum cryptogr
 PQC Wallet uses quantum-resistant algorithms to protect your data:
 
 1. **Login**: Your password is protected with quantum-safe encryption
-2. **File Storage**: Archives use hybrid encryption (classical + post-quantum)
+2. **File Storage**: Archives use password-derived AES-256-GCM encryption
 3. **Data Protection**: All sensitive data is encrypted with multiple layers
 
 ### Encryption Algorithms Used
 
 #### Password Protection
 ```
-User Password → Scrypt → AES-256-GCM + Kyber768
+User Password → Scrypt → AES-256-GCM + ML-KEM-768
 ```
 - **Scrypt**: Key derivation function resistant to hardware attacks
 - **AES-256-GCM**: 256-bit authenticated encryption (quantum-vulnerable but still strong)
-- **Kyber768**: NIST-selected post-quantum key encapsulation mechanism
+- **ML-KEM-768**: NIST FIPS 203 post-quantum key encapsulation mechanism
 
 #### Archive Encryption
 ```
-Archive Files → AES-256-CTR → Kyber768 KEM → Secure Storage
+Archive Files → Scrypt → AES-256-GCM → Secure Storage
 ```
-- **AES-256-CTR**: Fast file encryption for large data
-- **Kyber768**: Protects the AES keys against quantum attacks
-- **Authentication**: HMAC-SHA256 for data integrity
+- **Scrypt**: Derives the archive key from the password and a random salt
+- **AES-256-GCM**: Encrypts and authenticates archive contents
+- **Authentication**: GCM tag detects an incorrect password or modified data
 
 #### Detailed Algorithm Specifications
 
-**Kyber768 (Post-Quantum)**:
+**ML-KEM-768 (Post-Quantum)**:
 - Security Level: 192-bit (equivalent to AES-192)
 - Key Size: 2400 bytes (public), 2400 bytes (secret)
 - Ciphertext Size: 1088 bytes
@@ -114,16 +134,16 @@ Archive Files → AES-256-CTR → Kyber768 KEM → Secure Storage
 - Key Size: 256 bits
 - Block Size: 128 bits
 - Authentication: Built-in AEAD (Authenticated Encryption)
-- IV Size: 128 bits (randomly generated)
+- Nonce Size: 96 bits (randomly generated)
 
 ### Security Levels
 
 | Component | Classical Security | Quantum Security |
 |-----------|-------------------|------------------|
-| Kyber768 | 192-bit | 192-bit ✅ |
+| ML-KEM-768 | NIST category 3 | Post-quantum ✅ |
 | AES-256 | 256-bit | 128-bit ⚠️ |
 | Scrypt | Configurable | Memory-hard ✅ |
-| HMAC-SHA256 | 256-bit | 128-bit ⚠️ |
+| AES-GCM Tag | 128-bit | Authenticated encryption |
 
 **Legend**:
 - ✅ = Quantum-resistant
@@ -135,7 +155,7 @@ Future quantum computers will break current encryption:
 - **RSA**: Vulnerable to Shor's algorithm
 - **ECC**: Vulnerable to Shor's algorithm  
 - **AES**: Strength halved by Grover's algorithm
-- **Kyber**: Immune to known quantum attacks
+- **ML-KEM**: Standardized post-quantum KEM based on Module-LWE
 
 PQC Wallet protects your data today and in the quantum future.
 
@@ -269,7 +289,7 @@ PQCWallet/
 │   ├── main.cpp                 # Application entry point
 │   ├── LoginWindow.cpp/.h       # Login interface with user selection
 │   ├── WalletWindow.cpp/.h      # Main wallet interface with archive management
-│   ├── PasswordManager.cpp/.h   # Enhanced Kyber+AES encryption manager
+│   ├── PasswordManager.cpp/.h   # ML-KEM + AES-GCM login manager
 │   ├── CryptoArchive.cpp/.h     # Multi-archive encrypted storage manager
 │   ├── ArchiveWindow.cpp/.h     # Archive GUI interface with file management
 │   ├── FontManager.cpp/.h       # Font management and customization system
@@ -300,8 +320,8 @@ PQCWallet/
 
 ## 🔧 Technical Details
 
-### Post-Quantum Cryptography Implementation v2.0
-- **Primary Algorithm**: Kyber-768 (NIST PQC standardized)
+### Post-Quantum Cryptography Implementation v4
+- **Primary Algorithm**: ML-KEM-768 (NIST FIPS 203)
 - **Secondary Encryption**: AES-256-GCM for additional protection
 - **Library**: liboqs (Open Quantum Safe) + OpenSSL
 - **Key Derivation**: Scrypt with parameters N=32768, r=8, p=1
@@ -312,9 +332,9 @@ PQCWallet/
 ### Enhanced Password Security
 - **Storage**: Passwords never stored in plaintext
 - **Key Derivation**: Scrypt with random 256-bit salt
-- **Primary Encryption**: XOR with Kyber-derived shared secret
+- **Primary Encryption**: XOR with ML-KEM-derived shared secret
 - **Secondary Encryption**: AES-256-GCM with authentication tags
-- **Secret Key Protection**: Kyber secret keys encrypted with AES-256-GCM
+- **Secret Key Protection**: ML-KEM secret keys encrypted with AES-256-GCM
 - **Verification**: Multi-layer decryption-based authentication
 - **Integrity**: Authentication tags prevent file tampering
 - **File Permissions**: Restrictive OS-level protection (600 for files, 700 for directories)
@@ -332,11 +352,11 @@ PQCWallet/
 
 ### Enhanced Security Workflow v2.0
 1. **First Run**: Application detects no users and shows setup window
-2. **User Creation**: Enter username and password, encrypted with enhanced Kyber+AES
+2. **User Creation**: Enter username and password, protected with ML-KEM + AES-GCM
 3. **Key Derivation**: Scrypt generates strong encryption keys from password
 4. **Secure Storage**: All cryptographic material stored with authentication tags
 5. **Login**: Select user from dropdown and enter password
-6. **Authentication**: Multi-layer password verification using Kyber+AES
+6. **Authentication**: Multi-layer password verification using ML-KEM + AES-GCM
 7. **Wallet Access**: Main wallet interface opens upon successful login
 8. **Archive Management**: Access multiple encrypted archives per user
 9. **Settings Access**: Use TopBar settings button for configuration
@@ -350,7 +370,7 @@ PQCWallet/
 ## 🗃️ Enhanced Encrypted Archive Features
 
 ### Secure File Storage v2.0
-- **Post-Quantum Encryption**: Files encrypted with Kyber-768 + AES-256-GCM
+- **Authenticated Encryption**: Files encrypted with password-derived AES-256-GCM
 - **Multiple Archives**: Create and manage multiple archives per user
 - **Archive Switching**: Seamlessly switch between different archives
 - **File Management**: Add, extract, preview, and remove files securely
@@ -480,13 +500,13 @@ See `TEST_RESULTS.md` for complete test verification.
 ## 🔍 Enhanced Security Validation v2.0
 
 ### Security Features Verification
-- **Multi-Layer Encryption**: Kyber-768 + AES-256-GCM verified working
+- **Multi-Layer Login Protection**: ML-KEM-768 + AES-256-GCM verified working
 - **Enhanced Key Derivation**: Scrypt with strong parameters (N=32768, r=8, p=1)
 - **Authenticated Encryption**: AES-GCM provides both encryption and authentication
 - **Legacy Tool Neutralization**: Old extraction tools confirmed non-functional
 - **File Permissions**: Restrictive OS-level permissions (600/700) enforced
 - **Migration Safety**: Secure upgrade path from v1.0 to v2.0 format
-- **Quantum Resistance**: Kyber-768 provides security against quantum attacks
+- **PQC Standard**: ML-KEM-768 follows NIST FIPS 203
 - **Encrypted Files**: All password data encrypted with enhanced security
 - **Encrypted Archives**: User files stored in quantum-safe archives
 - **Unique Keys**: Each user has independent cryptographic material
@@ -721,7 +741,7 @@ sudo ldconfig
 ```
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
 │   GUI Layer     │    │ Authentication  │    │ Crypto Layer    │
-│  (Dear ImGui)   │◄──►│   (Login/Setup) │◄──►│  (Kyber/liboqs) │
+│  (Dear ImGui)   │◄──►│   (Login/Setup) │◄──►│ (ML-KEM/liboqs) │
 └─────────────────┘    └─────────────────┘    └─────────────────┘
          │                        │                        │
          ▼                        ▼                        ▼
@@ -761,4 +781,4 @@ For issues or questions:
 
 ---
 
-**Note**: This implementation provides quantum-safe password storage using the Kyber algorithm. The cryptographic implementation follows NIST PQC standards and uses the liboqs library for quantum-resistant security.
+**Note**: The current V4 login format uses ML-KEM-768 from liboqs, standardized in NIST FIPS 203. Existing V2/V3 Kyber files are read only for automatic migration after successful authentication. Archives use password-derived AES-256-GCM.
