@@ -24,6 +24,7 @@ Redactat la 1 ianuarie 2027. Serverul local, bridge-ul și extensia sunt impleme
 | Export CSV din browser | Avertisment, previzualizare și ștergerea fișierului la cerere | Copii în backup-uri, sincronizare sau pe disc după ștergere |
 | Pagină care trimite mesaje extensiei | Adresa vine de la browser, nu din pagină; fără mesaje externe | Defecte în extensie sau în browser |
 | Alt utilizator al calculatorului | Director 0700, socket 0600, `SO_PEERCRED` | Administratorul are oricum acces |
+| Browser snap care modifică directorul socketului | Fără legături simbolice; socketul snap există numai după instalare | Un browser compromis poate imita aplicația față de propria extensie |
 | Jeton furat din profilul browserului | Revocare în Settings; opțional, confirmarea fiecărei parole | Fără confirmare, jetonul dă acces cât timp seiful este deblocat |
 | Program ostil al aceluiași utilizator | Aprobare, jeton, limitarea cererilor, blocare automată | **Neacoperit:** poate citi jetonul din profilul browserului sau memoria aplicației și poate opri confirmarea din `config/settings.conf` |
 | Calculator nesupravegheat | [Blocare automată](SESSION_LOCK.md) și ștergerea secretelor | Intervalul până la blocare (implicit 10 minute) |

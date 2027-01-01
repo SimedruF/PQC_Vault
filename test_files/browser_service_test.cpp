@@ -498,6 +498,19 @@ void TestService(const std::filesystem::path& directory) {
     }
     Check(allowed && IsError(service.Handle(7, guess, &database, now + 30.0), "rate_limited"),
           "guessing is limited like reading");
+    const auto saveMany = [&](int number) {
+        return Message("save-login",
+            token + "," + Field("origin", "https://many.example.com") + "," +
+                Field("username", "user-" + std::to_string(number)) + "," +
+                Field("password", "synthetic-password") + "," + Field("title", ""));
+    };
+    now += 200.0;
+    for (int i = 0; i < 10; ++i) {
+        allowed = allowed && IsOk(service.Handle(7, saveMany(i), &database, now + i));
+    }
+    Check(allowed && IsError(service.Handle(7, saveMany(10), &database, now + 30.0), "rate_limited") &&
+              database.findByOrigin("https://many.example.com").size() == 10,
+          "ten new accounts in a minute");
     now += 200.0;
     for (int i = 0; i < 5; ++i) {
         service.Handle(7, associate, &database, now + i);

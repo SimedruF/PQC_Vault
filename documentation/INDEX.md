@@ -36,10 +36,12 @@ This folder contains all documentation for the PQCWallet project, organized by c
 - **[DATABASE_CONTENT_V5.md](DATABASE_CONTENT_V5.md)** - Conținutul curent al bazei de credențiale: browsere aprobate și migrare
 - **[DATABASE_CONTENT_V4.md](DATABASE_CONTENT_V4.md)** - Intrările și adresele; conținutul backup-urilor
 - **[DATABASE_CONTENT_V3.md](DATABASE_CONTENT_V3.md)** - Conținutul anterior, citit pentru migrare; parolele recuperabile
+- **[BROWSER_GUIDE.md](BROWSER_GUIDE.md)** - Ghid: instalare, folosirea cu browserul, riscuri și dezinstalare
 - **[BROWSER_PROTOCOL.md](BROWSER_PROTOCOL.md)** - Protocolul pentru extensia de browser, serverul local și compatibilitatea testată
 - **[browser_bridge/README.md](../browser_bridge/README.md)** - Programul de legătură: instalare și identificatorul extensiei
 - **[browser_extension/README.md](../browser_extension/README.md)** - Extensia: instalare, folosire, permisiuni și limite
 - **[BROWSER_THREAT_MODEL.md](BROWSER_THREAT_MODEL.md)** - Modelul de amenințare al extensiei de browser
+- **[BROWSER_REVIEW_GUIDE.md](BROWSER_REVIEW_GUIDE.md)** - Ghid pentru revizuirea independentă a integrării cu browserul
 - **[CSV_IMPORT.md](CSV_IMPORT.md)** - Importul parolelor din Chrome, Brave și Firefox
 - **[SESSION_LOCK.md](SESSION_LOCK.md)** - Blocarea sesiunii, ștergerea memoriei și instanța unică
 - **[PATH_VALIDATION.md](PATH_VALIDATION.md)** - Validarea centralizată și izolarea canonică a căilor

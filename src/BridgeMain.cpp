@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include <poll.h>
+#include <sys/auxv.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -93,14 +94,7 @@ bool WriteAll(int fd, const char* data, std::size_t size) {
     return true;
 }
 
-// Returns a connected socket, or -1 if PQC Wallet is not available.
-int Connect() {
-    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-    if (runtime == nullptr || runtime[0] != '/') {
-        return -1;
-    }
-    const std::string path = std::string(runtime) + "/" + BrowserTransport::DIRECTORY_NAME +
-                             "/" + BrowserTransport::SOCKET_NAME;
+int ConnectTo(const std::string& path) {
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     if (path.size() >= sizeof(address.sun_path)) {
@@ -124,6 +118,27 @@ int Connect() {
         return -1;
     }
     return fd;
+}
+
+// Returns a connected socket, or -1 if PQC Wallet is not available.
+int Connect() {
+    // The copy installed for a snap browser has the socket next to it. The variables of the
+    // snap are not used: programs started from another snap inherit them.
+    const auto* program = reinterpret_cast<const char*>(getauxval(AT_EXECFN));
+    if (program != nullptr && program[0] == '/') {
+        const std::string_view path(program);
+        const int fd = ConnectTo(std::string(path.substr(0, path.rfind('/') + 1)) +
+                                 BrowserTransport::SOCKET_NAME);
+        if (fd >= 0) {
+            return fd;
+        }
+    }
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    if (runtime == nullptr || runtime[0] != '/') {
+        return -1;
+    }
+    return ConnectTo(std::string(runtime) + "/" + BrowserTransport::DIRECTORY_NAME + "/" +
+                     BrowserTransport::SOCKET_NAME);
 }
 
 // Waits for the reply, which may depend on the user. If the browser closes its side

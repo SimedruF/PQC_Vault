@@ -52,6 +52,17 @@ function answer({type, token, origin, entry, browser, code, username, password, 
   return "bad_request";
 }
 
+// What a broken or replaced bridge could do
+function fail(mode, result) {
+  const text = Buffer.from(mode === "garbage" ? "{not json"
+    : mode === "huge" ? JSON.stringify({ok: true, padding: "x".repeat(2 * 1024 * 1024)})
+    : JSON.stringify({v: 1, id: "00".repeat(16), ok: true, ...result}));
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(text.length);
+  if (mode === "exit") process.exit(1);
+  process.stdout.write(Buffer.concat([size, text]));
+}
+
 let input = Buffer.alloc(0);
 process.stdin.on("data", (data) => {
   input = Buffer.concat([input, data]);
@@ -63,6 +74,11 @@ process.stdin.on("data", (data) => {
   const reply = Buffer.from(JSON.stringify({
     v: 1, id: request.id, ok: typeof result === "object",
     ...(typeof result === "object" ? result : {error: result})}));
+  const mode = path.join(__dirname, "mode");
+  if (request.type === "get-password" && fs.existsSync(mode)) {
+    fail(fs.readFileSync(mode, "utf8"), result);
+    return;
+  }
   const size = Buffer.alloc(4);
   size.writeUInt32LE(reply.length);
   const slow = request.type === "get-password" && request.origin === "https://slow.test";

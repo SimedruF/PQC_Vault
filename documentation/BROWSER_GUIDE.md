@@ -1,0 +1,90 @@
+# Folosirea PQCWallet cu browserul
+
+Ghid pentru Linux, scris la 1 ianuarie 2027. Aplicația este experimentală și **nu a fost
+auditată independent**. Folosește-o numai pentru conturi cu importanță mică.
+
+## Instalare
+
+```bash
+./install.sh
+```
+
+Scriptul compilează aplicația, o instalează pentru utilizatorul tău, configurează browserele
+găsite și creează intrarea „PQC Wallet” în meniu. Nu cere parola de administrator.
+Dependențele sunt în [README.md](../README.md).
+
+Datele rămân în directorul folosit până acum. La prima instalare, ele sunt în
+`~/.local/share/pqcwallet`. `./install.sh --status` arată locul și starea.
+
+Apoi, în fiecare browser:
+
+1. În PQCWallet: Settings, „Allow browsers on this computer to connect”, Save Settings.
+2. Încarcă extensia:
+   - **Chrome, Chromium, Brave:** `chrome://extensions`, „Developer mode”, „Load unpacked”,
+     `build/browser_extension/chromium`;
+   - **Firefox:** `about:debugging`, „This Firefox”, „Load Temporary Add-on”,
+     `build/browser_extension/firefox/manifest.json`. Se pierde la închiderea browserului;
+     instalarea permanentă cere semnătura Mozilla.
+3. Apasă pe iconița extensiei, apoi „Connect”. Aprobă în PQCWallet numai dacă vezi același
+   cod.
+
+Nu șterge `build/browser_extension/`: browserul citește extensia de acolo.
+
+## Folosire zilnică
+
+| Vrei să | Faci |
+|---|---|
+| completezi un login | `Alt+Shift+L` în pagină, apoi Enter sau alege contul |
+| salvezi un cont | răspunde la „Save this login?” sau alege „Save what I typed” înainte de trimitere |
+| creezi o parolă nouă | în extensie, „New account or new password”, „Generate and fill” |
+| imporți parolele din browser | în PQCWallet: Password vault, Database, „Import from Browser” ([detalii](CSV_IMPORT.md)) |
+| oprești accesul unui browser | în PQCWallet: Settings, „Approved browsers”, „Revoke” |
+
+PQCWallet trebuie să fie deschis și deblocat.
+
+## Riscuri, pe scurt
+
+**Ajută împotriva** parolelor refolosite și a site-urilor false: un cont apare numai la adresa
+exactă la care a fost salvat.
+
+**Nu te apără de:**
+
+- o pagină compromisă: după completare, scripturile ei pot citi parola;
+- alte extensii care au acces la pagini;
+- un program rău intenționat rulat cu utilizatorul tău;
+- o parolă master slabă sau uitată. Parola uitată nu poate fi recuperată.
+
+**Recomandări:**
+
+- fă un backup al seifului și păstrează-l în alt loc;
+- activează autentificarea în doi pași la conturile importante;
+- instalează puține extensii;
+- pentru un calculator folosit de mai mulți, activează „Ask me before every password sent to
+  a browser”.
+
+Detalii: [modelul de amenințare](BROWSER_THREAT_MODEL.md).
+
+## Actualizare
+
+Rulează din nou `./install.sh`, repornește PQCWallet și apasă „Reload” la extensie.
+
+## Dezinstalare
+
+```bash
+./install.sh --uninstall
+```
+
+Elimină programele, scurtăturile și configurarea browserelor. **Nu șterge seifurile,
+arhivele și setările**; scriptul afișează locul lor. Elimină separat extensia din fiecare
+browser.
+
+## Dacă nu merge
+
+| Mesaj | Ce verifici |
+|---|---|
+| „The connection to PQC Wallet is not installed” | rulează `./install.sh`, apoi repornește browserul |
+| „PQC Wallet is not running…” | aplicația este deschisă și browserele sunt permise în Settings |
+| „This browser is not approved” | apasă din nou „Connect” |
+| „Denied in PQC Wallet” la conectare | există deja 16 browsere aprobate; revocă unul |
+| „No accounts for this exact address” | adresa salvată în seif; subdomeniile sunt adrese diferite |
+| extensia nu s-a schimbat după actualizare | „Reload” în pagina de extensii |

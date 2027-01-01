@@ -541,13 +541,24 @@ if(BUILD_TESTING)
                  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_bridge_install_test.sh
                          $<TARGET_FILE:pqcwallet-bridge>)
 
+        add_test(NAME install
+                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_files/install_test.sh)
+
         # The extension in a real browser, with a temporary profile and synthetic data.
         find_program(NODE_EXECUTABLE node)
         if(NODE_EXECUTABLE)
             add_test(NAME browser_extension
                      COMMAND ${NODE_EXECUTABLE}
                              ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_extension_test.js)
-            set_tests_properties(browser_extension PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+            set_tests_properties(browser_extension PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
+            add_test(NAME browser_extension_firefox
+                     COMMAND ${NODE_EXECUTABLE}
+                             ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_extension_firefox_test.js)
+            set_tests_properties(browser_extension_firefox PROPERTIES
+                SKIP_RETURN_CODE 77 TIMEOUT 150)
+            add_test(NAME browser_extension_policy
+                     COMMAND ${NODE_EXECUTABLE}
+                             ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_extension_policy_test.js)
         endif()
     endif()
 
@@ -594,4 +605,23 @@ if(PQCWALLET_BUILD_FUZZERS)
         -fno-omit-frame-pointer
     )
     target_link_options(browser_protocol_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+
+    add_executable(csv_import_fuzz
+        fuzz/csv_import_fuzz.cpp
+        src/AtomicFile.cpp
+        src/CsvImport.cpp
+        src/EncryptedDatabase.cpp
+        src/FormatValidation.cpp
+        src/WebOrigin.cpp
+        third_party/ada/ada.cpp
+    )
+    set_target_properties(csv_import_fuzz PROPERTIES CXX_STANDARD 20)
+    target_include_directories(csv_import_fuzz PRIVATE src)
+    target_include_directories(csv_import_fuzz SYSTEM PRIVATE third_party third_party/ada)
+    target_link_libraries(csv_import_fuzz PRIVATE OpenSSL::Crypto)
+    target_compile_options(csv_import_fuzz PRIVATE
+        -fsanitize=fuzzer,address,undefined
+        -fno-omit-frame-pointer
+    )
+    target_link_options(csv_import_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
 endif()

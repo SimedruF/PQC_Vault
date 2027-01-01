@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -302,6 +303,59 @@ int main() {
         options.directory = base / "link";
         Check(!server.Start(options, error) && std::filesystem::is_empty(base / "real"),
               "a symbolic link is not accepted as the directory");
+        options.directory = directory;
+
+        // Browsers installed as a snap. What is in their directories is not trusted.
+        const auto common = base / "snap/chromium/common";
+        std::filesystem::create_directories(common);
+        std::filesystem::create_directories(base / "snap/brave/common");
+        Check(BrowserServer::SnapDirectories(base).empty(),
+              "no snap directory is used before the installation");
+        const auto snap = common / "pqcwallet";
+        std::filesystem::create_directory(snap);
+        std::filesystem::create_directory_symlink(base / "real",
+                                                  base / "snap/brave/common/pqcwallet");
+        std::ofstream(base / "victim") << "text";
+        chmod((base / "victim").c_str(), 0644);
+        std::filesystem::create_symlink(base / "victim", snap / BrowserServer::SOCKET_NAME);
+        options.extra_directories = BrowserServer::SnapDirectories(base);
+        Check(options.extra_directories.size() == 2, "the installed snap directories are found");
+        Check(server.Start(options, error) && server.HasSkippedDirectory() &&
+                  std::filesystem::is_empty(base / "real"),
+              "a linked snap directory is skipped, the others are used");
+        Check(std::filesystem::file_size(base / "victim") == 4 && Mode(base / "victim") == 0644 &&
+                  Mode(snap) == 0700 && Mode(snap / BrowserServer::SOCKET_NAME) == 0600,
+              "a link in place of the socket is replaced, not followed");
+        {
+            Client first(path);
+            Client second(snap / BrowserServer::SOCKET_NAME);
+            BrowserServer::Message message;
+            second.Send(STATUS);
+            const bool fromSnap = TakeSoon(server, message);
+            server.Reply(message.connection, "{\"snap\":1}");
+            const bool answered = second.Receive() == "{\"snap\":1}";
+            first.Send(STATUS);
+            Check(fromSnap && answered && TakeSoon(server, message),
+                  "both sockets lead to the same application");
+            server.Reply(message.connection, "{}");
+            Check(first.Receive() == "{}", "each reply goes to its own socket");
+        }
+        // The snap moves the directory away while the application is running.
+        std::filesystem::rename(snap, common / "moved");
+        std::filesystem::create_directory(snap);
+        std::ofstream(snap / BrowserServer::SOCKET_NAME) << "other";
+        server.Stop();
+        Check(!std::filesystem::exists(common / "moved" / BrowserServer::SOCKET_NAME) &&
+                  std::filesystem::exists(snap / BrowserServer::SOCKET_NAME) &&
+                  !std::filesystem::exists(path),
+              "only its own sockets are removed");
+        options.extra_directories = {base / "missing"};
+        Check(server.Start(options, error) && server.HasSkippedDirectory() &&
+                  !std::filesystem::exists(base / "missing"),
+              "a missing snap directory is not created");
+        server.Stop();
+        options.extra_directories.clear();
+
         options.directory = base / std::string(120, 'd');
         Check(!server.Start(options, error), "a path that is too long is refused");
         options.directory.clear();

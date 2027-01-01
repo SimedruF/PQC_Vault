@@ -1,0 +1,5 @@
+name,url,username,password,note
+one.test,https://one.test/login,ana,one,
+one.test,https://one.test/,ana,two,note
+new,https://new.test:8443/,ion,x,
+new,https://new.test:8443/,ion,y,

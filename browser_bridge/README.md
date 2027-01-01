@@ -7,6 +7,8 @@ nimic. Protocolul este descris în
 
 ## Instalare
 
+`./install.sh` din rădăcina proiectului face și acest pas. Separat:
+
 ```bash
 cmake --build build --target pqcwallet-bridge
 ./browser_bridge/install.sh              # instalează pentru utilizatorul curent
@@ -25,8 +27,13 @@ Manifestul `ro.pqcwallet.bridge.json` este scris numai pentru browserele găsite
 | Chromium | `~/.config/chromium/NativeMessagingHosts/` |
 | Brave | `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` |
 | Firefox, și ca snap | `~/.mozilla/native-messaging-hosts/` |
+| Chromium snap | `~/snap/chromium/common/chromium/NativeMessagingHosts/` |
+| Brave snap | `~/snap/brave/current/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` |
 
-Chromium și Brave instalate ca snap nu pot folosi legătura.
+Chromium și Brave snap primesc propria copie a programului, în
+`~/snap/<browser>/common/pqcwallet/`. După prima instalare, repornește PQCWallet, ca să
+deschidă socketul de acolo. Detalii:
+[BROWSER_PROTOCOL.md](../documentation/BROWSER_PROTOCOL.md#browsere-instalate-ca-snap).
 
 ## Identificatorul extensiei
 

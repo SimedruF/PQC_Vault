@@ -104,5 +104,6 @@ private:
     bool vault_changed_ = false;
     Limiter all_{10, 1.0};
     Limiter passwords_{10, 60.0};
+    Limiter saves_{10, 60.0}; // New accounts are saved without a question
     Limiter approvals_{5, 60.0};
 };

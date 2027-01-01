@@ -8,18 +8,23 @@ Riscurile sunt descrise în
 ## Instalare în Chrome, Chromium și Brave
 
 ```bash
-cmake --build build                  # aplicația și programul de legătură
-./browser_bridge/install.sh          # legătura cu browserul
-./browser_extension/build.sh         # pregătește build/browser_extension/
+./install.sh    # din rădăcina proiectului: aplicația, legătura și extensia
 ```
+
+Pașii separați, pentru dezvoltare: `cmake --build build`, `./browser_bridge/install.sh`,
+`./browser_extension/build.sh`. Ghid pentru utilizator:
+[BROWSER_GUIDE.md](../documentation/BROWSER_GUIDE.md).
 
 1. În PQCWallet: Settings, „Allow browsers on this computer to connect”, apoi Save Settings.
 2. În browser: `chrome://extensions`, activează „Developer mode”, „Load unpacked” și alege
    `build/browser_extension/chromium`.
 3. Apasă pe iconița extensiei, apoi „Connect”. Aprobă în PQCWallet numai dacă vezi același cod.
 
+Chromium și Brave instalate ca snap sunt acceptate. Dacă au fost instalate după rularea
+`install.sh`, deschide browserul o dată, rulează din nou scriptul și repornește PQCWallet.
+
 Browserul citește extensia din acel director: nu îl șterge. După o actualizare a proiectului,
-rulează din nou scripturile și apasă „Reload” în `chrome://extensions`. Fără „Reload”,
+rulează din nou scriptul și apasă „Reload” în `chrome://extensions`. Fără „Reload”,
 browserul poate folosi în continuare codul vechi.
 
 **Firefox:** `build/browser_extension/firefox` se poate încărca temporar din
@@ -100,4 +105,6 @@ pagini normale și ostile. Este omis dacă nu există Chrome, Chromium sau Brave
 
 ```bash
 node test_files/browser_extension_test.js google-chrome brave-browser
+node test_files/browser_extension_firefox_test.js   # cere geckodriver
+node test_files/browser_extension_policy_test.js    # permisiuni și reguli pentru sursă
 ```

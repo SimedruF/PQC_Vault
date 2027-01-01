@@ -229,12 +229,47 @@ int main(int argc, char** argv) {
         server.Reply(message.connection, "{}");
         bridge.Receive();
     }
+    {
+        Bridge bridge;
+        bridge.Send(REQUEST);
+        const bool asked = take() && server.IsConnected(message.connection);
+        kill(bridge.Process(), SIGKILL);
+        Check(asked && WaitFor([&] { return !server.IsConnected(message.connection); }),
+              "a bridge that is killed withdraws the request");
+        Bridge next;
+        next.Send(REQUEST);
+        const bool again = take();
+        server.Reply(message.connection, "{}");
+        Check(again && next.Receive() == "{}", "the next bridge is served");
+    }
     server.Stop();
     {
         unsetenv("XDG_RUNTIME_DIR");
         Bridge bridge;
         bridge.Send(REQUEST);
         Check(Is(bridge.Receive(), "not_running"), "no socket is guessed without XDG_RUNTIME_DIR");
+    }
+    {
+        // A snap browser: its copy of the bridge uses the socket next to it, also when the
+        // variable leads elsewhere.
+        const auto snap = base / "snap";
+        std::filesystem::create_directory(snap);
+        std::filesystem::copy_file(bridgePath, snap / "pqcwallet-bridge");
+        bridgePath = (snap / "pqcwallet-bridge").string();
+        setenv("XDG_RUNTIME_DIR", (base / "private").c_str(), 1);
+        BrowserServer::Options options;
+        options.directory = base / "pqcwallet";
+        options.extra_directories = {snap};
+        Check(server.Start(options, error) && !server.HasSkippedDirectory(),
+              "server started for a snap browser " + error);
+        Bridge bridge;
+        bridge.Send(REQUEST);
+        const bool found = take() && message.text == REQUEST;
+        server.Reply(message.connection, "{}");
+        Check(found && bridge.Receive() == "{}", "the copy of a snap uses the socket next to it");
+        server.Stop();
+        bridge.Send(REQUEST);
+        Check(Is(bridge.Receive(), "not_running"), "and reports when PQC Wallet is closed");
     }
 
     std::filesystem::remove_all(base);

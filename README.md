@@ -16,7 +16,7 @@ Dear ImGui, GLFW, and OpenGL. Cryptographic operations use OpenSSL and liboqs.
   are migrated to the current ML-KEM format after a successful login.
 - Archive format version 3 uses scrypt and AES-256-GCM with authenticated,
   versioned metadata.
-- Encrypted database format version 4 and backup format version 3 use scrypt and
+- Encrypted database format version 5 and backup format version 3 use scrypt and
   AES-256-GCM. Older archives and databases are migrated after successful
   authentication; version 1 backups remain restorable. Older application versions
   cannot read the new formats.
@@ -107,11 +107,26 @@ cmake --build build/release --parallel
 ctest --test-dir build/release --output-on-failure
 ```
 
-Run the application:
+Run the application from the project directory:
 
 ```bash
 ./build/release/PQCWallet
 ```
+
+## Install on Linux
+
+```bash
+./install.sh              # build and install for the current user
+./install.sh --status     # show what is installed and where the data is
+./install.sh --uninstall  # remove the programs, never the data
+```
+
+This installs the application, the bridge for browsers and a menu entry, without
+administrator rights. It uses `build/release` and refuses a liboqs version other than
+0.17.0. The application keeps its data in the directory where it is started: the menu
+entry keeps the one already in use, or `~/.local/share/pqcwallet` for a new
+installation. Use and risks of the browser extension:
+[documentation/BROWSER_GUIDE.md](documentation/BROWSER_GUIDE.md).
 
 ## Sanitizer builds
 
@@ -150,6 +165,8 @@ third_party/ImGuiFileDialog/ File-dialog dependency
 assets/                      Application icons
 fonts/                       Optional bundled fonts
 documentation/               Design, format, and security notes
+browser_bridge/              Installation of the native messaging program
+browser_extension/           Browser extension and its manifests
 windows/                     Windows helper scripts
 git_setup/                   Repository synchronization tools
 ```

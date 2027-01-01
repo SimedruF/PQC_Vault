@@ -32,11 +32,16 @@ BRAVE="$HOME/.config/BraveSoftware/Brave-Browser"
 FIREFOX="$HOME/.mozilla/native-messaging-hosts"
 NAME=ro.pqcwallet.bridge.json
 INSTALLED="$HOME/.local/lib/pqcwallet/pqcwallet-bridge"
-mkdir -p "$CHROME/NativeMessagingHosts" "$BRAVE" "$HOME/snap/firefox"
+CHROMIUM_SNAP="$HOME/snap/chromium/common"
+BRAVE_SNAP="$HOME/snap/brave"
+BRAVE_HOSTS=".config/BraveSoftware/Brave-Browser"
+mkdir -p "$CHROME/NativeMessagingHosts" "$BRAVE" "$HOME/snap/firefox" "$CHROMIUM_SNAP/chromium" \
+    "$BRAVE_SNAP/common" "$BRAVE_SNAP/1/$BRAVE_HOSTS" "$BRAVE_SNAP/2/$BRAVE_HOSTS"
+ln -s 1 "$BRAVE_SNAP/current"
 echo '{}' >"$CHROME/NativeMessagingHosts/other.json"
 
 valid_manifest() { # fișier, câmp, valoare exactă
-    python3 -I - "$1" "$2" "$3" "$INSTALLED" <<'PY'
+    python3 -I - "$1" "$2" "$3" "${4:-$INSTALLED}" <<'PY'
 import json, os, sys
 file, field, value, bridge = sys.argv[1:]
 data = json.load(open(file, encoding="utf-8"))
@@ -57,7 +62,7 @@ PY
 )"
 
 "$INSTALL" --status >/dev/null
-check "starea nu modifică nimic" test ! -e "$HOME/.local"
+check "starea nu modifică nimic" test ! -e "$HOME/.local" -a ! -e "$CHROMIUM_SNAP/pqcwallet"
 check "program inexistent refuzat" refused "$INSTALL" --bridge "$WORK/missing"
 check "nimic instalat după eroare" test ! -e "$HOME/.local"
 "$INSTALL" --bridge "$BRIDGE" >/dev/null
@@ -69,6 +74,24 @@ check "manifest Brave" valid_manifest "$BRAVE/NativeMessagingHosts/$NAME" \
     allowed_origins "chrome-extension://$EXTENSION_ID/"
 check "manifest Firefox" valid_manifest "$FIREFOX/$NAME" \
     allowed_extensions "extension@pqcwallet.local"
+for snap in "$CHROMIUM_SNAP" "$BRAVE_SNAP/common"; do
+    check "program propriu pentru snap" cmp -s "$BRIDGE" "$snap/pqcwallet/pqcwallet-bridge"
+    check "directorul lui este privat" test "$(stat -c %a "$snap/pqcwallet")" = 700
+done
+check "manifest Chromium snap" valid_manifest \
+    "$CHROMIUM_SNAP/chromium/NativeMessagingHosts/$NAME" allowed_origins \
+    "chrome-extension://$EXTENSION_ID/" "$CHROMIUM_SNAP/pqcwallet/pqcwallet-bridge"
+check "manifest Brave snap, în revizia curentă" valid_manifest \
+    "$BRAVE_SNAP/1/$BRAVE_HOSTS/NativeMessagingHosts/$NAME" allowed_origins \
+    "chrome-extension://$EXTENSION_ID/" "$BRAVE_SNAP/common/pqcwallet/pqcwallet-bridge"
+echo old >"$CHROMIUM_SNAP/pqcwallet/pqcwallet-bridge"
+check "program vechi raportat" reports "Chromium snap: program diferit" --bridge "$BRIDGE"
+"$INSTALL" --bridge "$BRIDGE" >/dev/null
+check "reinstalarea îl înlocuiește" reports "Chromium snap: configurat" --bridge "$BRIDGE"
+# snapd copiază datele la actualizare
+cp -r "$BRAVE_SNAP/1/." "$BRAVE_SNAP/2/"
+ln -sfn 2 "$BRAVE_SNAP/current"
+check "configurat și după actualizarea Brave" reports "Brave snap: configurat" --bridge "$BRIDGE"
 check "browser absent ignorat" test ! -e "$HOME/.config/chromium"
 check "stare raportată" reports "Chrome: configurat" --bridge "$BRIDGE"
 
@@ -88,6 +111,11 @@ check "dezinstalare completă" \
     test -z "$(find "$HOME" -name "$NAME" -o -name pqcwallet-bridge -o -name pqcwallet)"
 check "alte manifeste rămân" test -f "$CHROME/NativeMessagingHosts/other.json"
 check "dezinstalarea repetată reușește" "$INSTALL" --uninstall
+rm -r "$CHROMIUM_SNAP/pqcwallet" 2>/dev/null || true
+mkdir "$WORK/elsewhere"
+ln -s "$WORK/elsewhere" "$CHROMIUM_SNAP/pqcwallet"
+check "director snap înlocuit cu o legătură refuzat" refused "$INSTALL" --bridge "$BRIDGE"
+check "nimic scris prin legătură" test -z "$(ls -A "$WORK/elsewhere")"
 check "opțiune necunoscută refuzată" refused "$INSTALL" --force
 
 ((failures == 0)) && echo "All install tests passed"

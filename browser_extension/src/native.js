@@ -1,6 +1,11 @@
 // Requests to PQC Wallet through pqcwallet-bridge. See documentation/BROWSER_PROTOCOL.md.
 
 const HOST = "ro.pqcwallet.bridge";
+// The browser ignores a message that it cannot read, so a broken bridge could stay silent.
+// Longer than the limits of PQC Wallet and of the bridge, which normally answer first.
+const REPLY_TIMEOUT = 20000;
+const QUESTION_TIMEOUT = 100000;
+const QUESTIONS = ["associate", "get-password", "update-login"]; // The user may be asked
 
 export class WalletError extends Error {
   constructor(code) {
@@ -20,7 +25,12 @@ export function request(type, fields = {}) {
   return new Promise((resolve, reject) => {
     const id = randomHex(16);
     const port = chrome.runtime.connectNative(HOST);
+    const timer = setTimeout(() => {
+      port.disconnect();
+      reject(new WalletError("connection_lost"));
+    }, QUESTIONS.includes(type) ? QUESTION_TIMEOUT : REPLY_TIMEOUT);
     port.onMessage.addListener((reply) => {
+      clearTimeout(timer);
       port.disconnect();
       if (reply?.ok === true && reply.id === id) {
         resolve(reply);
@@ -31,6 +41,7 @@ export function request(type, fields = {}) {
       }
     });
     port.onDisconnect.addListener(() => {
+      clearTimeout(timer);
       const reason = chrome.runtime.lastError?.message ?? port.error?.message ?? "";
       const missing = /not found|no such|forbidden/i.test(reason);
       reject(new WalletError(missing ? "not_installed" : "connection_lost"));

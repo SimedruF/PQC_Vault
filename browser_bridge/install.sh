@@ -53,14 +53,30 @@ readonly INSTALL_DIR="$HOME/.local/lib/pqcwallet"
 readonly INSTALLED_BRIDGE="$INSTALL_DIR/pqcwallet-bridge"
 readonly MANIFEST="$HOST_NAME.json"
 
-# Nume | director care arată că browserul există | directorul manifestului | tip
-readonly BROWSERS=(
-    "Chrome|$HOME/.config/google-chrome|$HOME/.config/google-chrome/NativeMessagingHosts|chromium"
-    "Chromium|$HOME/.config/chromium|$HOME/.config/chromium/NativeMessagingHosts|chromium"
-    "Brave|$HOME/.config/BraveSoftware/Brave-Browser|$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts|chromium"
-    "Firefox|$HOME/.mozilla|$HOME/.mozilla/native-messaging-hosts|firefox"
-    "Firefox snap|$HOME/snap/firefox|$HOME/.mozilla/native-messaging-hosts|firefox"
+# Un browser instalat ca snap poate porni programe și deschide socketuri numai din directorul
+# lui, deci are propria copie a programului. PQCWallet deschide acolo un al doilea socket.
+readonly SNAP_CHROMIUM="$HOME/snap/chromium/common"
+readonly SNAP_BRAVE="$HOME/snap/brave"
+readonly BRAVE_HOSTS=".config/BraveSoftware/Brave-Browser"
+
+# Nume | director care arată că browserul există | directorul manifestului | tip |
+# directorul programului
+BROWSERS=(
+    "Chrome|$HOME/.config/google-chrome|$HOME/.config/google-chrome/NativeMessagingHosts|chromium|$INSTALL_DIR"
+    "Chromium|$HOME/.config/chromium|$HOME/.config/chromium/NativeMessagingHosts|chromium|$INSTALL_DIR"
+    "Brave|$HOME/$BRAVE_HOSTS|$HOME/$BRAVE_HOSTS/NativeMessagingHosts|chromium|$INSTALL_DIR"
+    "Firefox|$HOME/.mozilla|$HOME/.mozilla/native-messaging-hosts|firefox|$INSTALL_DIR"
+    "Firefox snap|$HOME/snap/firefox|$HOME/.mozilla/native-messaging-hosts|firefox|$INSTALL_DIR"
+    "Chromium snap|$SNAP_CHROMIUM/chromium|$SNAP_CHROMIUM/chromium/NativeMessagingHosts|chromium|$SNAP_CHROMIUM/pqcwallet"
+    "Brave snap|$SNAP_BRAVE/current/$BRAVE_HOSTS|$SNAP_BRAVE/current/$BRAVE_HOSTS/NativeMessagingHosts|chromium|$SNAP_BRAVE/common/pqcwallet"
 )
+if [[ "$ACTION" == uninstall ]]; then
+    # La actualizare, snapd copiază datele Brave, deci și manifestul, în altă revizie.
+    for revision in "$SNAP_BRAVE"/[0-9]*; do
+        BROWSERS+=("Brave snap|$revision|$revision/$BRAVE_HOSTS/NativeMessagingHosts|chromium|$SNAP_BRAVE/common/pqcwallet")
+    done
+fi
+readonly BROWSERS
 
 write_atomic() { # mod, destinație; conținutul vine din stdin
     local temporary
@@ -71,7 +87,14 @@ write_atomic() { # mod, destinație; conținutul vine din stdin
     fi
 }
 
-manifest() { # tip
+install_program() { # director
+    [[ ! -L "$1" ]] || fail "$1 este o legătură simbolică."
+    mkdir -p -- "$1"
+    write_atomic 755 "$1/pqcwallet-bridge" <"$BRIDGE"
+    printf 'Program: %s\n' "$1/pqcwallet-bridge"
+}
+
+manifest() { # tip, directorul programului
     local allowed
     if [[ "$1" == chromium ]]; then
         allowed="\"allowed_origins\": [\"chrome-extension://$CHROMIUM_EXTENSION_ID/\"]"
@@ -82,7 +105,7 @@ manifest() { # tip
 {
   "name": "$HOST_NAME",
   "description": "PQC Wallet bridge",
-  "path": "$INSTALLED_BRIDGE",
+  "path": "$2/pqcwallet-bridge",
   "type": "stdio",
   $allowed
 }
@@ -93,24 +116,24 @@ case "$ACTION" in
     install)
         [[ -f "$BRIDGE" && -x "$BRIDGE" ]] ||
             fail "nu găsesc $BRIDGE. Compilează întâi: cmake --build build --target pqcwallet-bridge"
-        mkdir -p -- "$INSTALL_DIR"
-        write_atomic 755 "$INSTALLED_BRIDGE" <"$BRIDGE"
-        printf 'Program: %s\n' "$INSTALLED_BRIDGE"
+        install_program "$INSTALL_DIR"
         found=0
+        snap=0
         for browser in "${BROWSERS[@]}"; do
-            IFS='|' read -r name marker directory kind <<<"$browser"
+            IFS='|' read -r name marker directory kind program <<<"$browser"
             [[ -d "$marker" ]] || continue
+            if [[ "$program" != "$INSTALL_DIR" ]]; then
+                install_program "$program"
+                chmod 700 -- "$program"
+                snap=1
+            fi
             mkdir -p -- "$directory"
-            manifest "$kind" | write_atomic 644 "$directory/$MANIFEST"
+            manifest "$kind" "$program" | write_atomic 644 "$directory/$MANIFEST"
             printf '%s: %s\n' "$name" "$directory/$MANIFEST"
             found=$((found + 1))
         done
         ((found > 0)) || printf 'Nu am găsit niciun browser. Deschide-l o dată, apoi rulează din nou.\n'
-        for name in chromium brave; do
-            if [[ -d "$HOME/snap/$name" ]]; then
-                printf 'Atenție: %s instalat ca snap nu poate folosi legătura; este necesară varianta .deb.\n' "$name"
-            fi
-        done
+        ((snap == 0)) || printf 'Pentru browserele snap, repornește PQCWallet.\n'
         ;;
     status)
         if [[ -x "$INSTALLED_BRIDGE" ]]; then
@@ -122,12 +145,18 @@ case "$ACTION" in
             printf 'Program: lipsește\n'
         fi
         for browser in "${BROWSERS[@]}"; do
-            IFS='|' read -r name marker directory kind <<<"$browser"
+            IFS='|' read -r name marker directory kind program <<<"$browser"
             [[ -d "$marker" ]] || continue
             state="neconfigurat"
             if [[ -f "$directory/$MANIFEST" ]]; then
                 state="configurat"
-                manifest "$kind" | cmp -s -- - "$directory/$MANIFEST" || state="manifest diferit"
+                manifest "$kind" "$program" | cmp -s -- - "$directory/$MANIFEST" ||
+                    state="manifest diferit"
+                [[ -x "$program/pqcwallet-bridge" ]] || state="programul lipsește"
+                if [[ "$program" != "$INSTALL_DIR" && "$state" == configurat ]] &&
+                    ! cmp -s -- "$program/pqcwallet-bridge" "$INSTALLED_BRIDGE"; then
+                    state="program diferit; rulează din nou instalarea"
+                fi
             fi
             printf '%s: %s\n' "$name" "$state"
         done
@@ -135,16 +164,19 @@ case "$ACTION" in
     uninstall)
         # Și pentru browserele eliminate între timp. Alte fișiere rămân neatinse.
         for browser in "${BROWSERS[@]}"; do
-            IFS='|' read -r name marker directory kind <<<"$browser"
+            IFS='|' read -r name marker directory kind program <<<"$browser"
             if [[ -e "$directory/$MANIFEST" || -L "$directory/$MANIFEST" ]]; then
                 rm -f -- "${directory:?}/${MANIFEST:?}"
                 printf 'Eliminat: %s\n' "$directory/$MANIFEST"
             fi
+            if [[ -e "$program/pqcwallet-bridge" || -L "$program/pqcwallet-bridge" ]]; then
+                rm -f -- "${program:?}/pqcwallet-bridge"
+                printf 'Eliminat: %s\n' "$program/pqcwallet-bridge"
+            fi
+            if [[ "$program" != "$INSTALL_DIR" && -S "$program/browser.sock" ]]; then
+                rm -f -- "${program:?}/browser.sock" # Lăsat de aplicație, dacă rulează
+            fi
+            rmdir -- "$program" 2>/dev/null || true
         done
-        if [[ -e "$INSTALLED_BRIDGE" || -L "$INSTALLED_BRIDGE" ]]; then
-            rm -f -- "${INSTALLED_BRIDGE:?}"
-            printf 'Eliminat: %s\n' "$INSTALLED_BRIDGE"
-        fi
-        rmdir -- "$INSTALL_DIR" 2>/dev/null || true
         ;;
 esac

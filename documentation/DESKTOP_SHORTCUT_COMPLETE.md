@@ -1,5 +1,8 @@
 # PQC Wallet - Desktop Shortcut Integration Complete
 
+> Pe Linux, `install.sh` creează intrarea din meniu pentru programul instalat.
+> `create_desktop_shortcut.sh` pornește varianta din `build/` și este util la dezvoltare.
+
 ## Summary of Desktop Shortcut Features
 
 ### 🖥️ Cross-Platform Desktop Integration

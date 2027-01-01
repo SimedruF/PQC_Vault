@@ -1,6 +1,7 @@
 #include "BrowserIntegration.h"
 
 #include <chrono>
+#include <cstdlib>
 
 #include "SecureMemory.h"
 #include "Settings.h"
@@ -64,6 +65,9 @@ void BrowserIntegration::Update(const Settings& settings, EncryptedDatabase* dat
         retry_time_ = now + RETRY_SECONDS;
         BrowserServer::Options options;
         options.wake = wake_;
+        if (const char* home = std::getenv("HOME")) {
+            options.extra_directories = BrowserServer::SnapDirectories(home);
+        }
         if (!server_.Start(std::move(options), error_)) {
             return;
         }
@@ -165,6 +169,9 @@ void BrowserIntegration::DrawApproval(EncryptedDatabase* database) {
 std::string BrowserIntegration::StatusText() const {
     if (!error_.empty()) {
         return error_;
+    }
+    if (server_.HasSkippedDirectory()) {
+        return "On, but not for every snap browser. Run browser_bridge/install.sh again.";
     }
     return server_.IsRunning() ? "On. Approved browsers can connect."
                                : "Off. No browser can connect.";

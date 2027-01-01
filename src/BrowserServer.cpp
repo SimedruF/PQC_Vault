@@ -49,22 +49,63 @@ private:
     int fd_;
 };
 
-// The directory must belong to this user and be closed to everyone else.
-bool PrepareDirectory(const std::filesystem::path& directory, std::string& error) {
-    if (mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) {
-        error = "The socket directory could not be created.";
-        return false;
-    }
-    const Descriptor opened(open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
-                                                        O_CLOEXEC));
+// Opens a directory that belongs to this user and closes it to everyone else.
+Descriptor OpenDirectory(const std::filesystem::path& directory) {
+    Descriptor opened(open(directory.c_str(),
+                           O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     struct stat info{};
-    if (opened.Get() < 0 || fstat(opened.Get(), &info) != 0 || info.st_uid != getuid() ||
-        ((info.st_mode & 0777U) != 0700U && fchmod(opened.Get(), 0700) != 0)) {
-        error = "The socket directory is not private to this user.";
-        return false;
+    if (opened.Get() >= 0 &&
+        (fstat(opened.Get(), &info) != 0 || info.st_uid != getuid() ||
+         ((info.st_mode & 0777U) != 0700U && fchmod(opened.Get(), 0700) != 0))) {
+        opened.Reset();
     }
-    return true;
+    return opened;
 }
+
+// The bridge connects with the full path.
+bool CanBeReached(const std::filesystem::path& directory) {
+    return (directory / BrowserTransport::SOCKET_NAME).string().size() <
+           sizeof(sockaddr_un::sun_path);
+}
+
+// A listening socket, removed when it is closed. A snap can replace its directories at any
+// time, so everything is done relative to the open directory and follows no links.
+struct Listener {
+    Descriptor directory;
+    Descriptor fd;
+
+    Listener() = default;
+    Listener(Listener&&) = default;
+    Listener& operator=(Listener&&) = delete;
+    ~Listener() {
+        if (fd.Get() >= 0) {
+            unlinkat(directory.Get(), BrowserTransport::SOCKET_NAME, 0);
+        }
+    }
+
+    bool Open(Descriptor opened) {
+        directory = std::move(opened);
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        const std::string path = "/proc/self/fd/" + std::to_string(directory.Get()) + "/" +
+                                 BrowserTransport::SOCKET_NAME;
+        if (directory.Get() < 0 || path.size() >= sizeof(address.sun_path) ||
+            (unlinkat(directory.Get(), BrowserTransport::SOCKET_NAME, 0) != 0 &&
+             errno != ENOENT)) {
+            return false;
+        }
+        std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+        Descriptor created(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
+        // The mode set before bind() is the one that the file receives.
+        if (created.Get() < 0 || fchmod(created.Get(), 0600) != 0 ||
+            bind(created.Get(), reinterpret_cast<const sockaddr*>(&address),
+                 sizeof(address)) != 0) {
+            return false;
+        }
+        fd = std::move(created);
+        return listen(fd.Get(), static_cast<int>(BrowserServer::MAX_CONNECTIONS)) == 0;
+    }
+};
 
 bool IsSameUser(int fd) {
     ucred peer{};
@@ -112,10 +153,9 @@ struct BrowserServer::Impl {
     };
 
     Options options;
-    std::filesystem::path socket_path;
     std::unique_ptr<InstanceLock> lock;
-    bool bound = false;
-    Descriptor listener;
+    std::vector<Listener> listeners; // Destroyed before the lock
+    bool skipped = false;
     Descriptor wakeup;
     std::thread thread;
 
@@ -133,10 +173,6 @@ struct BrowserServer::Impl {
             Wake();
             thread.join();
         }
-        // Only the holder of the lock may remove the socket of this directory.
-        if (bound) {
-            unlink(socket_path.c_str());
-        }
     }
 
     void Wake() const {
@@ -145,44 +181,52 @@ struct BrowserServer::Impl {
         [[maybe_unused]] const ssize_t written = write(wakeup.Get(), &one, sizeof(one));
     }
 
-    bool Open(std::string& error) {
-        sockaddr_un address{};
-        address.sun_family = AF_UNIX;
-        const std::string path = socket_path.string();
-        if (path.size() >= sizeof(address.sun_path)) {
+    bool Open(const std::filesystem::path& directory, std::string& error) {
+        if (!CanBeReached(directory)) {
             error = "The socket path is too long.";
             return false;
         }
-        std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
-
-        // While the lock is held, a socket found here was left by a crash.
-        lock = std::make_unique<InstanceLock>(socket_path.parent_path() / "browser.lock");
+        if (mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) {
+            error = "The socket directory could not be created.";
+            return false;
+        }
+        Descriptor opened = OpenDirectory(directory);
+        if (opened.Get() < 0) {
+            error = "The socket directory is not private to this user.";
+            return false;
+        }
+        // While the lock is held, a socket found in any of the directories was left by a
+        // crash.
+        lock = std::make_unique<InstanceLock>(directory / "browser.lock");
         if (lock->GetStatus() != InstanceLock::Status::Acquired) {
             error = lock->GetStatus() == InstanceLock::Status::Busy
                         ? "Another PQC Wallet already serves the browser."
                         : "The socket directory cannot be used.";
             return false;
         }
-        if (unlink(path.c_str()) != 0 && errno != ENOENT) {
-            error = "An old socket could not be removed.";
-            return false;
-        }
-        listener.Reset(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
         wakeup.Reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
-        bound = listener.Get() >= 0 && wakeup.Get() >= 0 &&
-                bind(listener.Get(), reinterpret_cast<const sockaddr*>(&address),
-                     sizeof(address)) == 0;
-        if (!bound || chmod(path.c_str(), 0600) != 0 ||
-            listen(listener.Get(), static_cast<int>(MAX_CONNECTIONS)) != 0) {
+        if (wakeup.Get() < 0 || !Listen(std::move(opened))) {
             error = "The socket could not be opened.";
             return false;
+        }
+        for (const auto& extra : options.extra_directories) {
+            skipped = !CanBeReached(extra) || !Listen(OpenDirectory(extra)) || skipped;
         }
         return true;
     }
 
-    void Accept() {
+    bool Listen(Descriptor directory) {
+        Listener listener;
+        if (!listener.Open(std::move(directory))) {
+            return false;
+        }
+        listeners.push_back(std::move(listener));
+        return true;
+    }
+
+    void Accept(const Listener& listener) {
         while (true) {
-            Descriptor fd(accept4(listener.Get(), nullptr, nullptr,
+            Descriptor fd(accept4(listener.fd.Get(), nullptr, nullptr,
                                   SOCK_CLOEXEC | SOCK_NONBLOCK));
             if (fd.Get() < 0) {
                 return;
@@ -303,7 +347,11 @@ struct BrowserServer::Impl {
         std::vector<pollfd> waiting;
         std::vector<std::uint64_t> ids;
         while (true) {
-            waiting = {{wakeup.Get(), POLLIN, 0}, {listener.Get(), POLLIN, 0}};
+            waiting = {{wakeup.Get(), POLLIN, 0}};
+            for (const auto& listener : listeners) {
+                waiting.push_back({listener.fd.Get(), POLLIN, 0});
+            }
+            const std::size_t first = waiting.size();
             ids.clear();
             bool timed = false;
             {
@@ -334,12 +382,14 @@ struct BrowserServer::Impl {
             for (std::size_t i = 0; i < ids.size(); ++i) {
                 const auto connection = Find(ids[i]);
                 if (connection != connections.end() &&
-                    !Serve(*connection, waiting[i + 2].revents)) {
+                    !Serve(*connection, waiting[first + i].revents)) {
                     connections.erase(connection);
                 }
             }
-            if ((waiting[1].revents & POLLIN) != 0) {
-                Accept();
+            for (std::size_t i = 0; i < listeners.size(); ++i) {
+                if ((waiting[i + 1].revents & POLLIN) != 0) {
+                    Accept(listeners[i]);
+                }
             }
         }
     }
@@ -355,6 +405,22 @@ BrowserServer::~BrowserServer() = default;
 
 bool BrowserServer::IsSupported() { return true; }
 
+std::vector<std::filesystem::path> BrowserServer::SnapDirectories(
+    const std::filesystem::path& home) {
+    std::vector<std::filesystem::path> directories;
+    for (const char* browser : {"chromium", "brave"}) {
+        const auto directory =
+            home / "snap" / browser / "common" / BrowserTransport::DIRECTORY_NAME;
+        std::error_code ignored;
+        if (home.is_absolute() && std::filesystem::exists(directory, ignored)) {
+            directories.push_back(directory);
+        }
+    }
+    return directories;
+}
+
+bool BrowserServer::HasSkippedDirectory() const { return impl_ && impl_->skipped; }
+
 bool BrowserServer::Start(Options options, std::string& error) {
     Stop();
     std::filesystem::path directory = options.directory;
@@ -366,13 +432,9 @@ bool BrowserServer::Start(Options options, std::string& error) {
         }
         directory = std::filesystem::path(runtime) / BrowserTransport::DIRECTORY_NAME;
     }
-    if (!PrepareDirectory(directory, error)) {
-        return false;
-    }
     auto impl = std::make_unique<Impl>();
     impl->options = std::move(options);
-    impl->socket_path = directory / SOCKET_NAME;
-    if (!impl->Open(error)) {
+    if (!impl->Open(directory, error)) {
         return false;
     }
     try {
@@ -449,6 +511,10 @@ struct BrowserServer::Impl {};
 BrowserServer::BrowserServer() = default;
 BrowserServer::~BrowserServer() = default;
 bool BrowserServer::IsSupported() { return false; }
+std::vector<std::filesystem::path> BrowserServer::SnapDirectories(const std::filesystem::path&) {
+    return {};
+}
+bool BrowserServer::HasSkippedDirectory() const { return false; }
 bool BrowserServer::Start(Options, std::string& error) {
     error = "The browser connection is available only on Linux.";
     return false;

@@ -2,7 +2,7 @@
 
 ## Acoperire
 
-Suita conține 19 teste CTest pe Linux; `system_lock_monitor` cere libdbus și
+Suita conține 22 de teste CTest pe Linux; `system_lock_monitor` cere libdbus și
 `dbus-run-session`. Pe lângă fluxurile criptografice și tranzacționale
 existente, sunt verificate acum:
 
@@ -19,15 +19,20 @@ existente, sunt verificate acum:
 - [conexiunea cu browserul](BROWSER_PROTOCOL.md): mesaje refuzate, aprobare, potrivirea
   exactă a site-ului, limite, blocare, jurnal și socketul local;
 - [`pqcwallet-bridge`](../browser_bridge/README.md): programul real, pornit ca de browser,
-  și instalarea într-un HOME temporar;
+  și instalarea într-un HOME temporar, inclusiv `install.sh`, care nu atinge datele;
 - [extensia](../browser_extension/README.md), într-un browser real fără fereastră, pe pagini
-  normale și ostile, inclusiv salvarea și generarea. Cere Node.js și Chrome, Chromium sau Brave; altfel este omisă.
+  normale și ostile, inclusiv salvarea, generarea și un bridge
+  care cade sau răspunde greșit. Cere Node.js și Chrome, Chromium sau Brave. Testul Firefox
+  cere `geckodriver` și înlocuiește PQCWallet cu date sintetice. Dacă lipsește browserul,
+  testul este omis local și eșuează în CI;
+- permisiunile și regulile sursei extensiei (`browser_extension_policy`);
 - [importul CSV](CSV_IMPORT.md): formate, duplicate, limite și întreruperea scrierii.
 
 `FormatValidation` este folosit de fluxurile reale de încărcare înainte de
 operațiile criptografice costisitoare și de același harness libFuzzer. Astfel,
 fuzzing-ul nu testează o copie simplificată a parserului. Mesajele browserului au un
-harness separat, `browser_protocol_fuzz`, cu corpusul din `fuzz/browser_corpus/`.
+harness separat, `browser_protocol_fuzz`, cu corpusul din `fuzz/browser_corpus/`,
+iar importul CSV, `csv_import_fuzz`, cu `fuzz/csv_corpus/`.
 
 ## Teste normale
 
@@ -72,6 +77,11 @@ fuzz_work_corpus="$(mktemp -d)"
 cp -R fuzz/corpus/. "$fuzz_work_corpus/"
 build/linux-fuzz/format_parser_fuzz "$fuzz_work_corpus" \
   -runs=20000 -max_len=1048576 -timeout=10
+mkdir -p build/fuzz-browser-corpus build/fuzz-csv-corpus
+cp -R fuzz/browser_corpus/. build/fuzz-browser-corpus/
+cp -R fuzz/csv_corpus/. build/fuzz-csv-corpus/
+build/linux-fuzz/browser_protocol_fuzz build/fuzz-browser-corpus -runs=100000 -max_len=70000
+build/linux-fuzz/csv_import_fuzz build/fuzz-csv-corpus -runs=100000 -max_len=65536
 ```
 
 Pentru o campanie mai lungă se elimină `-runs=20000` și se oprește manual
@@ -83,10 +93,11 @@ de publicare.
 `.github/workflows/security-ci.yml` rulează la fiecare push și pull request:
 
 1. toate testele Linux în Debug și Release cu ASan/UBSan;
-2. 20.000 de execuții libFuzzer;
-3. build Release Windows cu dependențe statice și toate testele CTest, inclusiv
+2. extensia, în Chrome și în Firefox;
+3. cele trei fuzzere: 20.000 de execuții pentru formate, câte 100.000 pentru protocol și CSV;
+4. build Release Windows cu dependențe statice și toate testele CTest, inclusiv
    `atomic_file_integrity` care exercită `MoveFileExW`;
-4. jobul agregat `Security gate`, care eșuează dacă oricare dintre celelalte
+5. jobul agregat `Security gate`, care eșuează dacă oricare dintre celelalte
    joburi nu reușește.
 
 În setările repository-ului GitHub, `Security gate` trebuie configurat ca

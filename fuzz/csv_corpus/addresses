@@ -1,0 +1,4 @@
+name,url,username,password
+app,android://a@com.app/,u,p
+h,http://old.test/,u,p
+i,https://bücher.test/,u,p

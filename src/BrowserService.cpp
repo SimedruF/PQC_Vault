@@ -148,6 +148,8 @@ std::optional<std::string> BrowserService::Handle(std::uint64_t connection,
         } else if ((request.command == Command::GetPassword ||
                     request.command == Command::CheckLogin) && !passwords_.Allow(now)) {
             error = Error::RateLimited;
+        } else if (request.command == Command::SaveLogin && !saves_.Allow(now)) {
+            error = Error::RateLimited;
         } else if (request.command == Command::UpdateLogin ||
                    (request.command == Command::GetPassword && confirm_passwords_)) {
             EncryptedDatabase::Entry entry;

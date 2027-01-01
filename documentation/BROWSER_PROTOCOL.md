@@ -108,8 +108,10 @@ asociere la un moment dat.
 - Cu seiful blocat, numai `status` răspunde cu succes. Blocarea este descrisă în
   [SESSION_LOCK.md](SESSION_LOCK.md).
 - Maximum 4 conexiuni; a cincea este închisă.
-- Maximum 10 cereri pe secundă, 10 parole pe minut și 5 întrebări către utilizator pe
-  minut, pentru toate browserele la un loc. Depășirea întoarce `rate_limited`.
+- Maximum 10 cereri pe secundă, iar pe minut: 10 parole, 10 conturi noi și 5 întrebări
+  către utilizator, pentru toate browserele la un loc. Depășirea întoarce `rate_limited`.
+- Extensia renunță după 20 de secunde, sau 100 dacă utilizatorul poate fi întrebat. Este
+  necesar pentru un bridge defect: browserul ignoră mesajele pe care nu le poate citi.
 - Un mesaj trebuie transmis în 5 secunde. O cerere neacceptată de aplicație în 10 secunde
   primește `timeout` și nu mai este executată.
 - Cererile browserului nu prelungesc timpul până la blocarea automată.
@@ -122,39 +124,40 @@ păstrează ora, browserul, site-ul, comanda și rezultatul. Nu conține utiliza
 parole sau jetoane. Fișierul are permisiuni 0600 și maximum 256 KiB, plus o copie mai
 veche. **Nu este criptat**, deci arată pe ce site-uri ai cerut conturi.
 
+## Browsere instalate ca snap
+
+Chromium și Brave snap nu au acces la `$XDG_RUNTIME_DIR/pqcwallet`. Pentru ele,
+`browser_bridge/install.sh` creează `~/snap/<chromium|brave>/common/pqcwallet/` (0700), cu o
+copie a bridge-ului. Dacă directorul există la pornirea serverului, PQCWallet deschide
+acolo încă un `browser.sock` (0600), cu aceleași reguli și limite comune.
+
+- Bridge-ul încearcă întâi socketul de lângă el, apoi pe cel din `$XDG_RUNTIME_DIR`.
+- Browserul izolat poate modifica acest director. De aceea aplicația lucrează relativ la
+  directorul deja deschis, nu urmează legături simbolice și șterge numai propriul socket.
+- Un director nesigur este ignorat, iar Settings afișează o avertizare. Celelalte browsere
+  nu sunt afectate.
+
+Firefox snap nu are nevoie de acest socket: portalul sistemului pornește bridge-ul în afara
+izolării și cere o singură dată permisiunea, care trebuie acceptată.
+
 ## Compatibilitate verificată
 
-Probă din 1 ianuarie 2027 pe Ubuntu 24.04, cu o extensie minimă, un bridge C legat
-static, un socket Unix, profiluri temporare și fără date reale:
+Ubuntu 24.04, 1 ianuarie 2027, cu PQCWallet, `pqcwallet-bridge` și extensia reale, profiluri
+temporare și date sintetice:
 
-| Browser | Rezultat | Manifest și observații |
-|---|---|---|
-| Chrome 159 `.deb` | merge | `~/.config/google-chrome/NativeMessagingHosts/` |
-| Brave 159.1.101.68 `.deb` | merge | `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/`, cale fixă, independentă de `--user-data-dir` |
-| Chromium 159 snap | merge cu adaptări | manifestul, în directorul de profil |
-| Brave 1.101.68 snap | merge cu adaptări | manifestul, în `~/snap/brave/<revizie>/.config/BraveSoftware/...` |
-| Firefox 161.0.1 snap | merge | manifestul din `~/.mozilla/native-messaging-hosts/` este găsit prin portal, care cere permisiunea utilizatorului |
+| Browser | Conectare | Completare | Salvare și actualizare | Directorul manifestului |
+|---|---|---|---|---|
+| Chrome 159.0.8154.112 `.deb` | da | da | da | `~/.config/google-chrome/NativeMessagingHosts/` |
+| Brave 1.101.68 `.deb` | da | da | da | `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` |
+| Chromium 159.0.8154.112 snap | da | nu a fost încercată separat | da | `~/snap/chromium/common/chromium/NativeMessagingHosts/` |
+| Brave 1.101.68 snap | da | nu a fost încercată separat | da | `~/snap/brave/current/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` |
+| Firefox 161.0.1 snap | da, manual | da, manual și automat | numai cu legătura simulată | `~/.mozilla/native-messaging-hosts/` |
 
-Lanțul real (extensie de test, `pqcwallet-bridge`, PQCWallet cu date sintetice) a fost
-verificat la 1 ianuarie 2027 în Chrome și Brave `.deb`: stare, aprobare, conturi, parolă,
-blocare, aplicație închisă și refuzul unei extensii cu alt identificator.
+**Neîncercate:** Chromium `.deb`, Firefox `.deb`, Edge, Opera, Vivaldi și variantele Flatpak.
+Instalatorul nu configurează Edge, Opera, Vivaldi și Flatpak.
 
-Extensia a fost verificată la 1 ianuarie 2027 în Chrome 159 și Brave `.deb`, cu lanțul real.
-În Firefox 161, testele au folosit legătura simulată. Lanțul real a fost încercat manual
-de utilizator, în aceeași zi, și funcționează.
-
-Salvarea și actualizarea au fost verificate în aceeași zi cu lanțul real, în Chrome și
-Brave `.deb`, inclusiv aprobarea înlocuirii. În Firefox 161 au fost verificate numai cu
-legătura simulată.
-
-**Chromium și Brave snap:** accesul la `$XDG_RUNTIME_DIR/pqcwallet` este refuzat. A
-funcționat cu bridge-ul și socketul în `~/snap/<nume>/common/`. Un bridge Python nu
-a pornit în Chromium snap. Suportul ar cere un al doilea socket, deci este amânat;
-se recomandă variantele `.deb`.
-
-**Firefox snap:** portalul pornește bridge-ul în afara izolării și întreabă
-utilizatorul o singură dată pentru fiecare bridge. Permisiunea trebuie
-acceptată.
+Profilurile de test au primit extensia prin interfața de depanare. Pentru snap, calea către
+bridge din manifest a fost adaptată la directorul temporar.
 
 **Cerințe rezultate:** bridge compilat, fără interpretor și fără dependențe de
 biblioteci care pot lipsi din snap.

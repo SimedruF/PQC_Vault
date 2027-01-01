@@ -9,7 +9,9 @@ namespace BrowserTransport {
 
 constexpr std::size_t MAX_MESSAGE_BYTES = 64 * 1024;
 
-// The socket is $XDG_RUNTIME_DIR/<DIRECTORY_NAME>/<SOCKET_NAME>.
+// The socket is $XDG_RUNTIME_DIR/<DIRECTORY_NAME>/<SOCKET_NAME>. Browsers installed as a
+// snap cannot open it; they use ~/snap/<browser>/common/<DIRECTORY_NAME>/<SOCKET_NAME>,
+// next to their own copy of the bridge.
 constexpr const char* DIRECTORY_NAME = "pqcwallet";
 constexpr const char* SOCKET_NAME = "browser.sock";
 

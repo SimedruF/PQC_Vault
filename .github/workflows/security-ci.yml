@@ -61,7 +61,28 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:strict_string_checks=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: ctest --test-dir build/security-${{ matrix.build_type }} --output-on-failure
+        # The extension has its own job, which fails if a browser is missing.
+        run: ctest --test-dir build/security-${{ matrix.build_type }} --output-on-failure -E '^browser_extension'
+
+  browser-extension:
+    name: Browser extension in ${{ matrix.browser }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: Chrome
+            test: browser_extension_test.js google-chrome
+          - browser: Firefox
+            test: browser_extension_firefox_test.js
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check permissions and source rules
+        run: node test_files/browser_extension_policy_test.js
+      # Exit code 77, for a browser that is not installed, is a failure here.
+      - name: Test normal and hostile pages
+        run: node test_files/${{ matrix.test }}
 
   fuzz-smoke:
     name: Clang libFuzzer smoke test
@@ -88,7 +109,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DBUILD_TESTING=OFF \
             -DPQCWALLET_BUILD_FUZZERS=ON
-          cmake --build build/fuzz --target format_parser_fuzz browser_protocol_fuzz --parallel 2
+          cmake --build build/fuzz --target format_parser_fuzz browser_protocol_fuzz csv_import_fuzz --parallel 2
       - name: Run bounded fuzzing campaign
         run: |
           mkdir -p build/fuzz-corpus
@@ -97,6 +118,9 @@ jobs:
           mkdir -p build/fuzz-browser-corpus
           cp -R fuzz/browser_corpus/. build/fuzz-browser-corpus/
           build/fuzz/browser_protocol_fuzz build/fuzz-browser-corpus -runs=100000 -max_len=70000 -timeout=10
+          mkdir -p build/fuzz-csv-corpus
+          cp -R fuzz/csv_corpus/. build/fuzz-csv-corpus/
+          build/fuzz/csv_import_fuzz build/fuzz-csv-corpus -runs=100000 -max_len=65536 -timeout=10
 
   windows-build-and-atomic-write:
     name: Windows Release and atomic replacement
@@ -138,13 +162,14 @@ jobs:
   security-gate:
     name: Security gate
     if: always()
-    needs: [secret-scan, linux-sanitizers, fuzz-smoke, windows-build-and-atomic-write]
+    needs: [secret-scan, linux-sanitizers, browser-extension, fuzz-smoke, windows-build-and-atomic-write]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every security job
         env:
           SECRET_RESULT: ${{ needs.secret-scan.result }}
           LINUX_RESULT: ${{ needs.linux-sanitizers.result }}
+          EXTENSION_RESULT: ${{ needs.browser-extension.result }}
           FUZZ_RESULT: ${{ needs.fuzz-smoke.result }}
           WINDOWS_RESULT: ${{ needs.windows-build-and-atomic-write.result }}
-        run: test "$SECRET_RESULT" = success && test "$LINUX_RESULT" = success && test "$FUZZ_RESULT" = success && test "$WINDOWS_RESULT" = success
+        run: test "$SECRET_RESULT" = success && test "$LINUX_RESULT" = success && test "$EXTENSION_RESULT" = success && test "$FUZZ_RESULT" = success && test "$WINDOWS_RESULT" = success

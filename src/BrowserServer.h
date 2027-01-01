@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "BrowserTransport.h"
 
@@ -21,6 +22,8 @@ public:
 
     struct Options {
         std::filesystem::path directory; // Empty: $XDG_RUNTIME_DIR/pqcwallet
+        // Each one also gets a socket. They must exist; one that is not safe is skipped.
+        std::vector<std::filesystem::path> extra_directories;
         std::function<void()> wake;      // Called from the other thread for a new message
         // Time to finish sending a message, or to read a reply.
         std::chrono::milliseconds transfer_timeout{5000};
@@ -37,10 +40,15 @@ public:
     BrowserServer& operator=(const BrowserServer&) = delete;
 
     static bool IsSupported();
+    // The directories that browser_bridge/install.sh created for browsers installed as
+    // a snap, which cannot reach $XDG_RUNTIME_DIR.
+    static std::vector<std::filesystem::path> SnapDirectories(const std::filesystem::path& home);
 
     bool Start(Options options, std::string& error);
     void Stop();
     bool IsRunning() const { return impl_ != nullptr; }
+    // True if a directory of Options::extra_directories could not be used.
+    bool HasSkippedDirectory() const;
 
     // Main thread. Each message taken must be answered with Reply(), unless the
     // connection has been closed meanwhile. One connection has one message at a time.
