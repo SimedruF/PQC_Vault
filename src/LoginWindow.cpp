@@ -2,6 +2,7 @@
 #include "PasswordManager.h"
 #include "Settings.h"
 #include "imgui.h"
+#include <algorithm>
 #include <cstring>
 
 LoginWindow::LoginWindow() : loginAttempted(false), loginSuccessful(false), showPassword(false), selectedUser(-1) {
@@ -38,6 +39,16 @@ void LoginWindow::Draw() {
         ImGui::Spacing();
         ImGui::Spacing();
         
+        if (!lockMessage.empty()) {
+            settings.DrawIcon(Settings::UiIcon::Lock,
+                              ImVec4(themeColors.warningText[0], themeColors.warningText[1],
+                                     themeColors.warningText[2], themeColors.warningText[3]),
+                              ImGui::GetTextLineHeight());
+            ImGui::SameLine();
+            ImGui::TextUnformatted(lockMessage.c_str());
+            ImGui::Spacing();
+        }
+
         // Username field with dropdown if users exist
         ImGui::Text("Username:");
         ImGui::SetNextItemWidth(-1);
@@ -74,6 +85,10 @@ void LoginWindow::Draw() {
         if (!showPassword) {
             passwordFlags |= ImGuiInputTextFlags_Password;
         }
+        if (focusPassword) {
+            ImGui::SetKeyboardFocusHere();
+            focusPassword = false;
+        }
         const bool enterPressed = ImGui::InputText(
             "##password", passwordBuffer, sizeof(passwordBuffer), passwordFlags);
         
@@ -107,6 +122,7 @@ void LoginWindow::Draw() {
             if (passwordCaptured && pm.VerifyPassword(username, password.get())) {
                 loginSuccessful = true;
                 errorMessage.clear();
+                lockMessage.clear();
             } else {
                 loginSuccessful = false;
                 password.clear();
@@ -142,6 +158,18 @@ void LoginWindow::RefreshUsers() {
     if (availableUsers.size() == 1 && availableUsers[0].size() < sizeof(usernameBuffer)) {
         selectedUser = 0;
         strcpy(usernameBuffer, availableUsers[0].c_str());
+    }
+}
+
+void LoginWindow::ShowLocked(const std::string& message) {
+    RefreshUsers();
+    lockMessage = message;
+    showPassword = false;
+    focusPassword = true;
+    const auto user = std::find(availableUsers.begin(), availableUsers.end(), username);
+    if (user != availableUsers.end() && username.size() < sizeof(usernameBuffer)) {
+        selectedUser = static_cast<int>(user - availableUsers.begin());
+        strcpy(usernameBuffer, username.c_str());
     }
 }
 

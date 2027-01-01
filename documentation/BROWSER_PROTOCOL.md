@@ -65,7 +65,8 @@ asociere la un moment dat.
 
 ## Blocare și limite
 
-- Cu seiful blocat, numai `status` răspunde cu succes.
+- Cu seiful blocat, numai `status` răspunde cu succes. Blocarea este descrisă în
+  [SESSION_LOCK.md](SESSION_LOCK.md).
 - Maximum 4 conexiuni și 10 cereri pe secundă; cererile de parolă au o limită mai
   mică. Depășirea întoarce `rate_limited`.
 - Bridge-ul se închide când browserul închide stdin.

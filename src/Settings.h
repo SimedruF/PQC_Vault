@@ -61,6 +61,7 @@ public:
     bool GetEnableAutoBackup() const { return enableAutoBackup; }
     int GetBackupRetentionDays() const { return backupRetentionDays; }
     bool GetEnableLogging() const { return enableLogging; }
+    int GetAutoLockMinutes() const { return autoLockMinutes; }
     std::string GetTheme() const { return theme; }
     
     // Setters
@@ -68,6 +69,7 @@ public:
     void SetEnableAutoBackup(bool value) { enableAutoBackup = value; }
     void SetBackupRetentionDays(int value) { backupRetentionDays = value; }
     void SetEnableLogging(bool value) { enableLogging = value; }
+    void SetAutoLockMinutes(int value) { autoLockMinutes = value; }
     void SetTheme(const std::string& value) { theme = value; themeChanged = true; }
     
     // Theme application
@@ -137,6 +139,7 @@ private:
     bool enableAutoBackup;
     int backupRetentionDays;
     bool enableLogging;
+    int autoLockMinutes;        // Idle time before the vault locks
     std::string theme;          // "Dark", "Light", "Auto"
     
     // Theme change tracking

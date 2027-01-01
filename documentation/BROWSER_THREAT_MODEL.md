@@ -22,7 +22,7 @@ Redactat la 1 ianuarie 2027, înainte de implementare. Protocolul este descris �
 | Pagină care trimite mesaje extensiei | Adresa vine de la browser, nu din pagină; fără mesaje externe | Defecte în extensie sau în browser |
 | Alt utilizator al calculatorului | Director 0700, socket 0600, `SO_PEERCRED` | Administratorul are oricum acces |
 | Program ostil al aceluiași utilizator | Aprobare, jeton, limitarea cererilor, blocare automată | **Neacoperit:** poate citi jetonul din profilul browserului sau memoria aplicației |
-| Calculator nesupravegheat | Blocare automată și ștergerea secretelor | Intervalul până la blocare |
+| Calculator nesupravegheat | [Blocare automată](SESSION_LOCK.md) și ștergerea secretelor | Intervalul până la blocare (implicit 10 minute) |
 | Mesaje malformate sau prea mari | Parser strict, limite, timp maxim, fuzzing | Defecte necunoscute |
 | Actualizare ostilă a extensiei | Cod inclus local, fără resurse externe, permisiuni minime | Compromiterea contului de publicare |
 

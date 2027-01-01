@@ -37,6 +37,7 @@ This folder contains all documentation for the PQCWallet project, organized by c
 - **[DATABASE_CONTENT_V3.md](DATABASE_CONTENT_V3.md)** - Conținutul anterior, citit pentru migrare; parolele recuperabile
 - **[BROWSER_PROTOCOL.md](BROWSER_PROTOCOL.md)** - Protocolul propus pentru extensia de browser și compatibilitatea testată
 - **[BROWSER_THREAT_MODEL.md](BROWSER_THREAT_MODEL.md)** - Modelul de amenințare al extensiei de browser
+- **[SESSION_LOCK.md](SESSION_LOCK.md)** - Blocarea sesiunii, ștergerea memoriei și instanța unică
 - **[PATH_VALIDATION.md](PATH_VALIDATION.md)** - Validarea centralizată și izolarea canonică a căilor
 - **[IMGUI_FILE_DIALOG_GUIDE.md](IMGUI_FILE_DIALOG_GUIDE.md)** - File dialog implementation
 - **[IMGUI_FILE_DIALOG_INTEGRATION_SUMMARY.md](IMGUI_FILE_DIALOG_INTEGRATION_SUMMARY.md)** - Integration details

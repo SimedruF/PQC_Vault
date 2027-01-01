@@ -63,6 +63,8 @@ A secure wallet application using Dear ImGui with advanced post-quantum cryptogr
   before replacement, logout, and destruction.
 - ImGui password buffers are wiped after submission, cancellation, window closure,
   logout, and application shutdown.
+- The session locks after inactivity, with the screen, and before a suspend; see
+  [SESSION_LOCK.md](SESSION_LOCK.md).
 - The credential manager no longer caches or displays plaintext passwords after
   verification.
 - Archive lists contain metadata only; decrypted payloads remain in one archive
@@ -577,6 +579,9 @@ sudo apt install -y libglfw3-dev
 # Install OpenSSL
 sudo apt install -y libssl-dev
 
+# Install D-Bus (locks the vault with the screen and before a suspend)
+sudo apt install -y libdbus-1-dev
+
 # Install pkg-config (needed by build system)
 sudo apt install -y pkg-config
 ```
@@ -594,6 +599,9 @@ sudo dnf install -y glfw-devel
 
 # Install OpenSSL
 sudo dnf install -y openssl-devel
+
+# Install D-Bus (locks the vault with the screen and before a suspend)
+sudo dnf install -y dbus-devel
 
 # Install pkg-config
 sudo dnf install -y pkgconf

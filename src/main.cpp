@@ -7,6 +7,7 @@
 #include <vector>
 #include <filesystem>
 #include <algorithm>
+#include <optional>
 #include <GL/gl.h>
 #include <GLFW/glfw3.h>
 #include <chrono>
@@ -18,6 +19,10 @@
 #include "FontManager.h"
 #include "Settings.h"
 #include "FileDropQueue.h"
+#include "AutoLock.h"
+#include "InstanceLock.h"
+#include "SystemLockMonitor.h"
+#include "UiPrivacy.h"
 
 static void glfw_error_callback(int error, const char* description) {
     fprintf(stderr, "GLFW Error %d: %s\n", error, description);
@@ -30,7 +35,33 @@ static void glfw_file_drop_callback(GLFWwindow* window, int count, const char** 
     FileDropQueue::Push(cursorX, cursorY, count, paths);
 }
 
+// Shown instead of the login screen when the same data is already open.
+static bool DrawAlreadyRunning() {
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(Settings::DialogSize(460.0f, 0.0f).x, 0.0f),
+                             ImGuiCond_Always);
+    bool close = false;
+    if (ImGui::Begin("PQC Wallet is already open", nullptr,
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::TextWrapped("Another window is using the same vault. Continue there, or close "
+                           "it before opening a new one.");
+        ImGui::Spacing();
+        close = Settings::Instance().Button("Close", Settings::ButtonVariant::Primary, 120.0f);
+    }
+    ImGui::End();
+    return close;
+}
+
 int main() {
+    // The data directories are relative to the current directory, so is the lock.
+    const InstanceLock instanceLock(".pqcwallet.lock");
+    const bool alreadyRunning = instanceLock.GetStatus() == InstanceLock::Status::Busy;
+    if (instanceLock.GetStatus() == InstanceLock::Status::Unavailable) {
+        std::cerr << "Warning: cannot check whether another instance is running" << std::endl;
+    }
+
     // Setup GLFW
     glfwSetErrorCallback(glfw_error_callback);
     if (!glfwInit()) {
@@ -53,6 +84,7 @@ int main() {
 
     // Setup Dear ImGui context
     IMGUI_CHECKVERSION();
+    UiPrivacy::UseCleansingAllocator();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     
@@ -100,15 +132,61 @@ int main() {
     PasswordManager pm;
     bool needsSetup = !pm.HasAnyUsers();
     bool isLoggedIn = false;
+
+    SystemLockMonitor systemMonitor;
+    AutoLock autoLock(AutoLock::Now());
+
+    // Every end of a session passes through here, whatever caused it.
+    const auto endSession = [&](std::optional<LockReason> reason) {
+        isLoggedIn = false;
+        UiPrivacy::ForgetSession();
+        if (reason) {
+            loginWindow.ShowLocked(LockMessage(*reason));
+            glfwSetWindowTitle(window, "PQC Wallet - Locked");
+        } else {
+            glfwSetWindowTitle(window, "PQC Wallet");
+        }
+    };
     
     // Main loop
     while (!glfwWindowShouldClose(window)) {
-        glfwPollEvents();
+        // A minimized window draws nothing, but must still lock on time.
+        const bool minimized = glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0;
+        if (minimized) {
+            glfwWaitEventsTimeout(0.25);
+        } else {
+            glfwPollEvents();
+        }
+
+        const AutoLock::Clocks now = AutoLock::Now();
+        const int idleMinutes = settings.GetAutoLockMinutes();
+        const std::optional<LockReason> idleReason = autoLock.Check(now, idleMinutes);
+        const std::optional<LockReason> systemReason = systemMonitor.Poll();
+        if (const auto reason = systemReason ? systemReason : idleReason) {
+            if (isLoggedIn) {
+                walletWindow.RequestLock();
+                endSession(reason);
+                printf("Session locked.\n");
+            } else {
+                loginWindow.ForgetTypedPassword();
+                UiPrivacy::ForgetSession();
+            }
+        }
+        systemMonitor.AllowSuspend();
+
+        if (minimized) {
+            walletWindow.UpdateInBackground();
+            continue;
+        }
 
         // Start the Dear ImGui frame
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
+        if (UiPrivacy::HasUserActivity()) {
+            autoLock.RecordActivity(now);
+        }
+        walletWindow.SetSecondsUntilLock(autoLock.SecondsLeft(now, idleMinutes));
         
         // Check if theme has changed and reapply if needed
         if (settings.HasThemeChanged()) {
@@ -121,7 +199,11 @@ int main() {
         const ImGuiID dockspaceId = ImGui::DockSpaceOverViewport(
             0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_AutoHideTabBar);
 
-        if (needsSetup) {
+        if (alreadyRunning) {
+            if (DrawAlreadyRunning()) {
+                glfwSetWindowShouldClose(window, GLFW_TRUE);
+            }
+        } else if (needsSetup) {
             // Show first-time setup
             setupWindow.Draw();
             
@@ -142,6 +224,7 @@ int main() {
                 if (loginWindow.IsLoginSuccessful()) {
                     isLoggedIn = true;
                     walletWindow.SetUserInfo(loginWindow.GetUsername(), loginWindow.GetPassword());
+                    glfwSetWindowTitle(window, "PQC Wallet - Unlocked");
                     printf("Login successful!\n");
                     printf("Welcome, %s!\n", loginWindow.GetUsername().c_str());
                 } else {
@@ -157,8 +240,9 @@ int main() {
             
             // Check if user wants to logout
             if (walletWindow.ShouldClose()) {
-                isLoggedIn = false;
-                printf("User logged out.\n");
+                const bool locked = walletWindow.IsLocked();
+                endSession(locked ? std::optional(LockReason::Manual) : std::nullopt);
+                printf(locked ? "Session locked.\n" : "User logged out.\n");
             }
         }
 

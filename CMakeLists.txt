@@ -30,6 +30,18 @@ find_package(glfw3 REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 
+# Optional: lock the vault together with the screen and before a suspend.
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(DBUS IMPORTED_TARGET dbus-1)
+    endif()
+    if(NOT DBUS_FOUND)
+        message(WARNING "libdbus-1 not found: the vault will not lock with the screen. "
+                        "Install libdbus-1-dev and configure again.")
+    endif()
+endif()
+
 # Find liboqs - try different methods for cross-platform compatibility
 if(WIN32)
     # Windows-specific paths
@@ -111,6 +123,18 @@ if(WIN32)
     target_compile_options(weborigin PRIVATE /W3 /utf-8)
 endif()
 
+add_library(systemlock STATIC src/AutoLock.cpp src/SystemLockMonitor.cpp)
+target_include_directories(systemlock PUBLIC src)
+if(DBUS_FOUND)
+    target_compile_definitions(systemlock PRIVATE PQCWALLET_HAVE_DBUS)
+    target_link_libraries(systemlock PRIVATE PkgConfig::DBUS)
+endif()
+if(UNIX)
+    target_compile_options(systemlock PRIVATE -Wall -Wextra)
+elseif(WIN32)
+    target_compile_options(systemlock PRIVATE /W3 /utf-8)
+endif()
+
 # Source files
 set(SOURCES
     src/main.cpp
@@ -129,6 +153,9 @@ set(SOURCES
     src/EncryptedDatabase.cpp
     src/FormatValidation.cpp
     src/DatabaseManagerWindow.cpp
+    src/InstanceLock.cpp
+    src/SecureAlloc.cpp
+    src/UiPrivacy.cpp
     ${IMGUI_SOURCES}
     ${IMGUI_FILE_DIALOG_SOURCES}
 )
@@ -149,6 +176,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # Link libraries
 target_link_libraries(${PROJECT_NAME} 
     weborigin
+    systemlock
     OpenGL::GL
     glfw
     ${OQS_LIBRARIES}
@@ -406,6 +434,32 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME archive_boundary_security COMMAND archive_boundary_security_test)
+
+    add_executable(session_lock_test
+        test_files/session_lock_test.cpp
+        src/AtomicFile.cpp
+        src/FormatValidation.cpp
+        src/EncryptedDatabase.cpp
+        src/InstanceLock.cpp
+        src/SecureAlloc.cpp
+    )
+    target_link_libraries(session_lock_test PRIVATE systemlock weborigin OpenSSL::Crypto)
+    if(UNIX)
+        target_compile_options(session_lock_test PRIVATE -Wall -Wextra)
+    elseif(WIN32)
+        target_compile_options(session_lock_test PRIVATE /W3 /utf-8)
+    endif()
+    add_test(NAME session_lock COMMAND session_lock_test)
+
+    # Simulated desktop signals on a private bus, never on the user's own.
+    find_program(DBUS_RUN_SESSION dbus-run-session)
+    if(DBUS_FOUND AND DBUS_RUN_SESSION)
+        add_executable(system_lock_monitor_test test_files/system_lock_monitor_test.cpp)
+        target_link_libraries(system_lock_monitor_test PRIVATE systemlock PkgConfig::DBUS)
+        target_compile_options(system_lock_monitor_test PRIVATE -Wall -Wextra)
+        add_test(NAME system_lock_monitor
+                 COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:system_lock_monitor_test>)
+    endif()
 endif()
 
 if(PQCWALLET_BUILD_FUZZERS)

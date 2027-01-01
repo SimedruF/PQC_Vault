@@ -3,6 +3,7 @@
 
 #include "EncryptedDatabase.h"
 #include <imgui.h>
+#include <chrono>
 #include <map>
 #include <string>
 #include <vector>
@@ -38,6 +39,10 @@ public:
      * @return true if window is visible
      */
     bool isVisible() const { return show_window_; }
+
+    // Removes a copied password from the clipboard once its delay has passed. Also
+    // called while the application is minimized and nothing is rendered.
+    void expireCopiedPassword();
 
     // Actions owned by the main window. Returns and clears the pending request.
     enum class Request { None, ChangeMasterPassword, About };
@@ -82,7 +87,7 @@ private:
 
     // Last password copied to the clipboard; removed from it after a delay.
     SecureMemory::SecureString copied_password_;
-    double clipboard_clear_time_ = 0.0;
+    std::chrono::steady_clock::time_point clipboard_clear_time_;
     bool password_verified_;
     std::vector<EncryptedDatabase::EntrySummary> filtered_entries_;
     

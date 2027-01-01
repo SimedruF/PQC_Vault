@@ -36,7 +36,7 @@ void SameLineIfFits(const char* nextLabel) {
     }
 }
 
-constexpr double CLIPBOARD_CLEAR_SECONDS = 30.0;
+constexpr std::chrono::seconds CLIPBOARD_CLEAR_DELAY{30};
 
 } // namespace
 
@@ -71,9 +71,7 @@ DatabaseManagerWindow::~DatabaseManagerWindow() {
 }
 
 void DatabaseManagerWindow::render() {
-    if (!copied_password_.empty() && ImGui::GetTime() >= clipboard_clear_time_) {
-        clearCopiedPassword();
-    }
+    expireCopiedPassword();
     if (!show_window_) {
         return;
     }
@@ -702,8 +700,15 @@ void DatabaseManagerWindow::copyPassword(const std::string& password) {
         return;
     }
     ImGui::SetClipboardText(copied_password_.get().c_str());
-    clipboard_clear_time_ = ImGui::GetTime() + CLIPBOARD_CLEAR_SECONDS;
+    clipboard_clear_time_ = std::chrono::steady_clock::now() + CLIPBOARD_CLEAR_DELAY;
     showSuccess("Password copied; the clipboard is cleared in 30 seconds");
+}
+
+void DatabaseManagerWindow::expireCopiedPassword() {
+    if (!copied_password_.empty() &&
+        std::chrono::steady_clock::now() >= clipboard_clear_time_) {
+        clearCopiedPassword();
+    }
 }
 
 void DatabaseManagerWindow::clearCopiedPassword() {

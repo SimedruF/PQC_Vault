@@ -69,6 +69,11 @@ public:
      */
     bool initialize();
 
+    // Erases the master password and the decrypted content. Every later request
+    // fails, also through other owners of this object; unlocking needs a new one.
+    void lock() noexcept;
+    bool isUnlocked() const noexcept { return is_loaded_; }
+
     // Stores a new entry and returns its generated id in entry.id. Addresses are
     // normalized. On failure neither the file nor the memory changes.
     bool addEntry(Entry& entry);

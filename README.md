@@ -34,6 +34,7 @@ used for archives and databases.
 - multi-user login and first-time setup;
 - password manager with encrypted persistence;
 - encrypted database backup and restore;
+- automatic lock after inactivity, with the screen, and before a suspend;
 - authenticated encrypted archives;
 - archive creation, extraction, and drag-and-drop input;
 - configurable themes and local fonts;
@@ -48,6 +49,7 @@ Required:
 - a C++17 compiler;
 - OpenSSL;
 - GLFW and OpenGL development packages;
+- optional on Linux: libdbus, to lock with the screen and before a suspend;
 - liboqs with ML-KEM-768 enabled.
 
 The synchronized repository contains the Dear ImGui and ImGuiFileDialog sources
@@ -60,7 +62,7 @@ On Ubuntu or Debian, install the system dependencies with:
 sudo apt-get update
 sudo apt-get install -y \
   build-essential cmake ninja-build git \
-  libssl-dev libglfw3-dev libgl1-mesa-dev
+  libssl-dev libglfw3-dev libgl1-mesa-dev libdbus-1-dev
 ```
 
 ## Build on Linux

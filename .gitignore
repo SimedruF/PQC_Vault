@@ -41,6 +41,7 @@ users/
 archives/
 extracted/
 config/settings.conf
+.pqcwallet.lock
 *.enc
 *.enc.lock
 *.pqc

@@ -601,6 +601,13 @@ EncryptedDatabase::EncryptedDatabase(const std::string& database_path, const std
 }
 
 EncryptedDatabase::~EncryptedDatabase() {
+    lock();
+}
+
+void EncryptedDatabase::lock() noexcept {
+    is_loaded_ = false;
+    is_modified_ = false;
+    needs_migration_ = false;
     CleanseJson(database_json_);
     master_password_.clear();
 }

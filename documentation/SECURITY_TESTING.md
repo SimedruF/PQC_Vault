@@ -2,7 +2,8 @@
 
 ## Acoperire
 
-Suita conține 11 teste CTest. Pe lângă fluxurile criptografice și tranzacționale
+Suita conține 13 teste CTest; `system_lock_monitor` cere libdbus și
+`dbus-run-session`. Pe lângă fluxurile criptografice și tranzacționale
 existente, sunt verificate acum:
 
 - parsarea structurală a formatelor de utilizator V1–V6;
@@ -12,7 +13,9 @@ existente, sunt verificate acum:
 - arhive cu fișiere goale și cu un fișier reprezentativ de 8 MiB;
 - limite de 64 MiB pentru fișierul utilizatorului, 16 MiB per componentă,
   512 MiB per intrare de arhivă și 1 GiB per container criptat;
-- scrierea și înlocuirea atomică, inclusiv erorile simulate înainte de publicare.
+- scrierea și înlocuirea atomică, inclusiv erorile simulate înainte de publicare;
+- [blocarea sesiunii](SESSION_LOCK.md): cereri refuzate, memorie ștearsă, semnale de
+  sistem simulate și instanța unică.
 
 `FormatValidation` este folosit de fluxurile reale de încărcare înainte de
 operațiile criptografice costisitoare și de același harness libFuzzer. Astfel,

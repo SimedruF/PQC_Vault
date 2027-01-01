@@ -3,6 +3,7 @@
 #include <memory>
 #include <unordered_map>
 #include "ArchiveWindow.h"
+#include "AutoLock.h"
 #include "FontManager.h"
 #include "Settings.h"
 #include "EncryptedDatabase.h"
@@ -18,11 +19,20 @@ public:
     void SetUserInfo(const std::string& username, const std::string& password);
     void SetFontManager(FontManager* fontManager);
     bool ShouldClose() const { return shouldClose; }
+    // True if the session ended through RequestLock() rather than a logout.
+    bool IsLocked() const { return locked; }
+    // Erases every secret of the session and returns to the login screen.
+    void RequestLock();
+    void SetSecondsUntilLock(double seconds) { secondsUntilLock = seconds; }
+    // Work that must continue while the application is minimized.
+    void UpdateInBackground();
     
 private:
     std::string currentUser;
     SecureMemory::SecureString userPassword;
     bool shouldClose;
+    bool locked = false;
+    double secondsUntilLock = 0.0;
     bool showSettings;
     bool showArchive;
     bool showCreateArchiveDialog;
@@ -40,6 +50,7 @@ private:
     char confirmPasswordBuffer[256];
     bool showOldPassword;
     bool showNewPassword;
+    std::string changePasswordError;
     
     // Font management
     FontManager* m_fontManager;
@@ -51,6 +62,7 @@ private:
     bool tempEnableAutoBackup;
     int tempBackupRetentionDays;
     bool tempEnableLogging;
+    int tempAutoLockMinutes = AutoLock::DEFAULT_MINUTES;
     int tempThemeIndex;
     
     // User's archives list

@@ -2,6 +2,7 @@
 #include "Settings.h"
 #include "PasswordManager.h"
 #include "PathSecurity.h"
+#include "SystemLockMonitor.h"
 #include "imgui.h"
 #include <cstring>
 #include <iostream>
@@ -58,6 +59,7 @@ void WalletWindow::SetUserInfo(const std::string& username, const std::string& p
     
     ClearSensitiveSession();
     shouldClose = false;
+    locked = false;
     std::filesystem::path databasePath;
     if (!PathSecurity::ValidateUsername(username) ||
         !PathSecurity::UserDatabasePath(username, databasePath)) {
@@ -152,7 +154,7 @@ void WalletWindow::HandleShortcuts() {
     if (pressed(ImGuiKey_P) && !showChangePasswordDialog) OpenChangePassword();
     if (pressed(ImGuiKey_S)) OpenSettings();
     if (pressed(ImGuiKey_F)) showFontSettings = true;
-    if (pressed(ImGuiKey_L)) RequestLogout();
+    if (pressed(ImGuiKey_L)) RequestLock();
 }
 
 void WalletWindow::DrawAbout() {
@@ -222,7 +224,10 @@ void WalletWindow::Draw(unsigned int dockspaceId) {
                     OpenChangePassword();
                 }
                 ImGui::Separator();
-                if (ImGui::MenuItem("Logout", "Ctrl+L")) {
+                if (ImGui::MenuItem("Lock", "Ctrl+L")) {
+                    RequestLock();
+                }
+                if (ImGui::MenuItem("Logout")) {
                     RequestLogout();
                 }
                 ImGui::EndMenu();
@@ -274,10 +279,10 @@ void WalletWindow::Draw(unsigned int dockspaceId) {
             ImGui::TextUnformatted("PQC Wallet");
 
             const float settingsWidth = Settings::ButtonWidth("Settings", 82.0f);
-            const float logoutWidth = Settings::ButtonWidth("Logout", 82.0f);
+            const float lockWidth = Settings::ButtonWidth("Lock", 82.0f);
             const std::string userLabel = "User: " + currentUser;
             const float rightGroupWidth = ImGui::CalcTextSize(userLabel.c_str()).x +
-                settingsWidth + logoutWidth + metrics.itemSpacing * 2.0f;
+                settingsWidth + lockWidth + metrics.itemSpacing * 2.0f;
             const float rightStart = ImGui::GetWindowWidth() -
                 rightGroupWidth - metrics.windowPadding;
             ImGui::SameLine();
@@ -290,8 +295,8 @@ void WalletWindow::Draw(unsigned int dockspaceId) {
                 OpenSettings();
             }
             ImGui::SameLine();
-            if (topBarSettings.Button("Logout", Settings::ButtonVariant::Danger, logoutWidth)) {
-                RequestLogout();
+            if (topBarSettings.Button("Lock", Settings::ButtonVariant::Secondary, lockWidth)) {
+                RequestLock();
             }
         }
         ImGui::EndChild();
@@ -413,8 +418,14 @@ void WalletWindow::DrawSidebar() {
     if (ImGui::GetCursorPosY() < statusY) {
         ImGui::SetCursorPosY(statusY);
     }
-    ImGui::TextColored(success, "Session protected");
-    ImGui::TextDisabled("AES-256-GCM");
+    ImGui::TextColored(success, "Vault unlocked");
+    if (secondsUntilLock < 60.0) {
+        ImGui::TextColored(ImVec4(themeColors.warningText[0], themeColors.warningText[1],
+                                  themeColors.warningText[2], themeColors.warningText[3]),
+                           "Locks in %d s", std::max(1, static_cast<int>(secondsUntilLock)));
+    } else {
+        ImGui::TextDisabled("Auto-lock: %d min", settings.GetAutoLockMinutes());
+    }
 }
 
 void WalletWindow::DrawMainContent() {
@@ -651,6 +662,21 @@ void WalletWindow::DrawSettings() {
         ImGui::Separator();
         ImGui::Spacing();
         
+        // Automatic lock
+        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Automatic lock");
+        ImGui::Text("Lock the vault when idle for:");
+        ImGui::SliderInt("##autoLock", &tempAutoLockMinutes, AutoLock::MIN_MINUTES,
+                         AutoLock::MAX_MINUTES, "%d min", ImGuiSliderFlags_AlwaysClamp);
+        TextDisabledWrapped(SystemLockMonitor::IsSupported()
+                                ? "It also locks with the screen and before the computer is suspended. "
+                                  "Text not saved yet is discarded."
+                                : "It also locks after the computer was suspended. "
+                                  "Text not saved yet is discarded.");
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
         // Security Settings
         ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Encryption");
         ImGui::TextWrapped("Account: ML-KEM-768, scrypt and AES-256-GCM");
@@ -691,7 +717,8 @@ void WalletWindow::DrawSettings() {
         const bool unsavedChanges =
             settings.GetTheme() != themes[tempThemeIndex] ||
             settings.GetEnableNotifications() != tempEnableNotifications ||
-            settings.GetEnableLogging() != tempEnableLogging;
+            settings.GetEnableLogging() != tempEnableLogging ||
+            settings.GetAutoLockMinutes() != tempAutoLockMinutes;
         if (unsavedChanges) {
             ImGui::TextColored(
                 ImVec4(themeColors.warningText[0], themeColors.warningText[1],
@@ -721,6 +748,7 @@ void WalletWindow::DrawSettings() {
             settings.SetEnableAutoBackup(tempEnableAutoBackup);
             settings.SetBackupRetentionDays(tempBackupRetentionDays);
             settings.SetEnableLogging(tempEnableLogging);
+            settings.SetAutoLockMinutes(tempAutoLockMinutes);
             
             // Convert theme index to string
             const char* themeNames[] = { "Dark", "Light", "Auto" };
@@ -784,6 +812,7 @@ void WalletWindow::LoadSettingsToUI() {
     tempEnableAutoBackup = settings.GetEnableAutoBackup();
     tempBackupRetentionDays = settings.GetBackupRetentionDays();
     tempEnableLogging = settings.GetEnableLogging();
+    tempAutoLockMinutes = settings.GetAutoLockMinutes();
     
     // Convert theme string to index
     std::string theme = settings.GetTheme();
@@ -1263,11 +1292,9 @@ void WalletWindow::ShowChangePasswordDialog() {
         ImGui::Separator();
         ImGui::Spacing();
         
-        static std::string errorMsg;
-        
         // Show any error message
-        if (!errorMsg.empty()) {
-            ImGui::TextColored(ImVec4(dialogThemeColors.errorText[0], dialogThemeColors.errorText[1], dialogThemeColors.errorText[2], dialogThemeColors.errorText[3]), "%s", errorMsg.c_str());
+        if (!changePasswordError.empty()) {
+            ImGui::TextColored(ImVec4(dialogThemeColors.errorText[0], dialogThemeColors.errorText[1], dialogThemeColors.errorText[2], dialogThemeColors.errorText[3]), "%s", changePasswordError.c_str());
             ImGui::Spacing();
         }
         
@@ -1288,13 +1315,13 @@ void WalletWindow::ShowChangePasswordDialog() {
             
             // Validate inputs
             if (oldPassword.empty() || newPassword.empty() || confirmPassword.empty()) {
-                errorMsg = "All fields are required.";
+                changePasswordError = "All fields are required.";
             } else if (!newPassword.equals(confirmPassword.get())) {
-                errorMsg = "New passwords do not match.";
+                changePasswordError = "New passwords do not match.";
             } else if (newPassword.size() < 8) {
-                errorMsg = "New password must be at least 8 characters.";
+                changePasswordError = "New password must be at least 8 characters.";
             } else if (!userPassword.equals(oldPassword.get())) {
-                errorMsg = "Current password is incorrect.";
+                changePasswordError = "Current password is incorrect.";
             } else {
                 PasswordManager pm;
                 if (pm.ChangeMasterPassword(currentUser, oldPassword.get(),
@@ -1308,7 +1335,7 @@ void WalletWindow::ShowChangePasswordDialog() {
                         archiveWindow.reset();
                         showArchive = false;
 
-                        errorMsg.clear();
+                        changePasswordError.clear();
 
                         // Clear fields and close dialog
                         SecureMemory::Cleanse(oldPasswordBuffer);
@@ -1320,7 +1347,7 @@ void WalletWindow::ShowChangePasswordDialog() {
                         std::cout << "Password changed successfully for user: "
                                   << currentUser << std::endl;
                 } else {
-                    errorMsg = "Password transaction failed. Existing data still uses the old password.";
+                    changePasswordError = "Password transaction failed. Existing data still uses the old password.";
                 }
             }
         }
@@ -1332,7 +1359,7 @@ void WalletWindow::ShowChangePasswordDialog() {
             SecureMemory::Cleanse(oldPasswordBuffer);
             SecureMemory::Cleanse(newPasswordBuffer);
             SecureMemory::Cleanse(confirmPasswordBuffer);
-            errorMsg.clear();
+            changePasswordError.clear();
             showChangePasswordDialog = false;
         }
     }
@@ -1349,9 +1376,16 @@ void WalletWindow::ShowChangePasswordDialog() {
 
 void WalletWindow::ClearSensitiveSession() {
     databaseManagerWindow.reset();
-    encryptedDatabase.reset();
+    if (encryptedDatabase) {
+        encryptedDatabase->lock(); // Also for anyone else who still holds it
+        encryptedDatabase.reset();
+    }
     archiveWindow.reset();
     userPassword.clear();
+    changePasswordError.clear();
+    userArchives.clear();
+    selectedArchiveIndex = -1;
+    memset(newArchiveNameBuffer, 0, sizeof(newArchiveNameBuffer));
     SecureMemory::Cleanse(oldPasswordBuffer);
     SecureMemory::Cleanse(newPasswordBuffer);
     SecureMemory::Cleanse(confirmPasswordBuffer);
@@ -1359,6 +1393,11 @@ void WalletWindow::ClearSensitiveSession() {
     archiveBeingRenamed.clear();
     renameArchiveError.clear();
     archiveCardHoverAnimation.clear();
+    showSettings = false;
+    showFontSettings = false;
+    showAbout = false;
+    showPasswordChanged = false;
+    showCreateArchiveDialog = false;
     showRenameArchiveDialog = false;
     showChangePasswordDialog = false;
     showOldPassword = false;
@@ -1369,4 +1408,15 @@ void WalletWindow::RequestLogout() {
     ClearSensitiveSession();
     currentUser.clear();
     shouldClose = true;
+}
+
+void WalletWindow::RequestLock() {
+    RequestLogout();
+    locked = true;
+}
+
+void WalletWindow::UpdateInBackground() {
+    if (databaseManagerWindow) {
+        databaseManagerWindow->expireCopiedPassword();
+    }
 }

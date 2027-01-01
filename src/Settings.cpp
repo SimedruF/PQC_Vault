@@ -1,5 +1,6 @@
 #include "Settings.h"
 #include "AtomicFile.h"
+#include "AutoLock.h"
 #include "imgui.h"
 #include <fstream>
 #include <iostream>
@@ -29,6 +30,7 @@ void Settings::ResetToDefaults() {
     enableAutoBackup = false;
     backupRetentionDays = 30;
     enableLogging = true;
+    autoLockMinutes = AutoLock::DEFAULT_MINUTES;
     theme = "Dark";
     themeChanged = false;
 }
@@ -126,6 +128,8 @@ bool Settings::ParseSettingsLine(const std::string& line) {
         }
     } else if (key == "enableLogging") {
         enableLogging = (value == "true" || value == "1");
+    } else if (key == "autoLockMinutes") {
+        autoLockMinutes = AutoLock::ParseMinutes(value);
     } else if (key == "theme") {
         if (value == "Dark" || value == "Light" || value == "Auto") {
             theme = value;
@@ -150,6 +154,7 @@ bool Settings::SaveSettings() {
     contents << "enableAutoBackup=" << (enableAutoBackup ? "true" : "false") << "\n";
     contents << "backupRetentionDays=" << backupRetentionDays << "\n";
     contents << "enableLogging=" << (enableLogging ? "true" : "false") << "\n";
+    contents << "autoLockMinutes=" << autoLockMinutes << "\n";
     contents << "theme=" << theme << "\n";
 
     if (!AtomicFile::Write(filePath, contents.str())) {

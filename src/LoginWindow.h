@@ -16,6 +16,11 @@ public:
     bool IsLoginSuccessful() const { return loginSuccessful; }
     void ResetLoginStatus();
 
+    // Show why the session was locked and preselect the account that was open.
+    void ShowLocked(const std::string& message);
+    // Erase a password that was typed but not submitted.
+    void ForgetTypedPassword() { SecureMemory::Cleanse(passwordBuffer); }
+
     // Reload the account list and preselect the account when there is only one.
     void RefreshUsers();
     
@@ -28,6 +33,8 @@ private:
     bool loginSuccessful;
     bool showPassword;
     std::string errorMessage;
+    std::string lockMessage;
+    bool focusPassword = true;
     std::vector<std::string> availableUsers;
     int selectedUser;
     
