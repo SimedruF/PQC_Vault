@@ -1,8 +1,9 @@
 # Îmbunătățiri de Securitate PQC Wallet - Versiunea 2.0
 
-> Notă istorică: acest document descrie formatul V2. Implementarea curentă scrie
-> formatul V4 cu ML-KEM-768 și nonce-uri AES-GCM independente; V2/V3 cu Kyber
-> sunt păstrate numai pentru autentificare și migrare automată.
+> Notă istorică: secțiunile până la „Starea curentă” descriu trecerea de la V1 la
+> V2 și nu implementarea de azi. Aplicația scrie formatul V5 cu ML-KEM-768 și
+> nonce-uri AES-GCM independente; V1–V4 sunt păstrate numai pentru autentificare
+> și migrare automată. Vezi `USER_FORMAT_V5.md`.
 
 ## Problema identificată
 Versiunea anterioară a PQC Wallet avea următoarele vulnerabilități:
@@ -114,21 +115,8 @@ drwx------  2 simedruf simedruf 4096 Jul 13 11:45 .
 
 ## Migrarea utilizatorilor existenți
 
-Pentru a migra utilizatorii existenți la noul format securizat:
-
-```bash
-cd /home/simedruf/Projects/PQCWallet
-g++ -std=c++17 -I. migrate_security.cpp src/PasswordManager.cpp -loqs -lssl -lcrypto -o migrate_security
-./migrate_security
-```
-
-Instrumentul de migrare va:
-1. Verifica parola cu formatul vechi
-2. Crea o copie de backup
-3. Șterge fișierul vechi
-4. Creează utilizatorul cu noul format securizat
-5. Verifică că migrarea a reușit
-6. Șterge backup-ul în caz de succes
+Migrarea la V5 este automată, după o autentificare reușită, prin scriere
+atomică. Nu este necesar un instrument separat.
 
 ## Recomandări suplimentare
 
@@ -144,83 +132,38 @@ Instrumentul de migrare va:
 3. **Logging de securitate**: Implementați logging pentru încercările de acces
 4. **Rate limiting**: Implementați limitări pentru încercările de logare
 
-## Concluzie
+## Starea curentă
 
-Noua implementare transformă PQC Wallet într-un sistem cu adevărat sigur, unde:
-- Fișierele .enc nu mai pot fi decriptate fără parola corectă
-- Atacurile offline sunt semnificativ mai dificile datorită Scrypt
-- Integritatea datelor este garantată prin tag-urile de autentificare
-- Permisiunile restrictive oferă protecție suplimentară la nivel de SO
+### Algoritmi folosiți
 
-Această implementare respectă standardele moderne de securitate și oferă protecție robustă împotriva atacurilor post-cuantice.
+| Componentă | Format | Construcție |
+|---|---|---|
+| Cont utilizator | V5, `PQCUSR05` | scrypt → AES-256-GCM, plus ML-KEM-768 |
+| Arhive | `PQCENC02` | scrypt → AES-256-GCM |
+| Bază de date | `PQCDB002` | scrypt → AES-256-GCM |
+| Backup | `PQCBKP01` | scrypt → AES-256-GCM |
 
-## 🛡️ Ghid de Utilizare - Securitate Post-Cuantică
+Arhivele, baza de date și backup-urile **nu** folosesc ML-KEM sau Kyber. Sunt
+protejate simetric, cu o cheie derivată din parolă.
 
-### Cum Funcționează Protecția
-PQC Wallet folosește algoritmi rezistenți la calculatoarele cuantice:
+### Parametri
 
-1. **Autentificare**: Parola este protejată cu criptare post-cuantică
-2. **Stocare Fișiere**: Arhivele folosesc criptare hibridă (clasică + post-cuantică)  
-3. **Protecție Date**: Toate datele sensibile sunt criptate în mai multe straturi
+- scrypt: N=32768, r=8, p=1, aproximativ 32 MiB memorie, cheie de 256 biți;
+- AES-256-GCM: nonce de 96 biți, tag de 128 biți;
+- ML-KEM-768 (FIPS 203, categoria 3): cheie publică 1184 octeți, cheie secretă
+  2400, ciphertext 1088.
 
-### Algoritmii de Criptare Utilizați
+Parametrii sunt ficși. Vechea setare „Security Level” nu a influențat niciodată
+criptarea și a fost eliminată din interfață.
 
-#### Protecția Parolei
-```
-Parola Utilizator → Scrypt → AES-256-GCM + Kyber768
-```
-- **Scrypt**: Funcție de derivare a cheii rezistentă la atacuri hardware
-- **AES-256-GCM**: Criptare autentificată 256-bit (vulnerabilă la quantum dar încă puternică)
-- **Kyber768**: Mecanism de încapsulare a cheii post-cuantică selectat de NIST
+### Ce protejează și ce nu
 
-#### Criptarea Arhivelor
-```
-Fișiere Arhivă → AES-256-CTR → Kyber768 KEM → Stocare Securizată
-```
-- **AES-256-CTR**: Criptare rapidă pentru date mari
-- **Kyber768**: Protejează cheile AES împotriva atacurilor cuantice
-- **Autentificare**: HMAC-SHA256 pentru integritatea datelor
-
-#### Specificații Detaliate ale Algoritmilor
-
-**Kyber768 (Post-Cuantic)**:
-- Nivel de Securitate: 192-bit (echivalent AES-192)
-- Dimensiune Cheie: 2400 bytes (publică), 2400 bytes (secretă)
-- Dimensiune Ciphertext: 1088 bytes
-- Bazat pe: Problema Module Learning With Errors (M-LWE)
-- Rezistență Cuantică: ✅ Dovedit sigur împotriva calculatoarelor cuantice
-
-**Scrypt (Derivarea Cheii)**:
-- Parametri: N=32768, r=8, p=1
-- Output: Cheie derivată de 256-bit
-- Cost Memorie: ~32MB (previne atacurile ASIC)
-- Cost Timp: Dificultate configurabilă
-
-**AES-256-GCM (Simetric)**:
-- Dimensiune Cheie: 256 bits
-- Dimensiune Bloc: 128 bits
-- Autentificare: AEAD încorporat (Authenticated Encryption)
-- Dimensiune IV: 128 bits (generat aleator)
-
-### Niveluri de Securitate
-
-| Componentă | Securitate Clasică | Securitate Cuantică |
-|------------|-------------------|---------------------|
-| Kyber768 | 192-bit | 192-bit ✅ |
-| AES-256 | 256-bit | 128-bit ⚠️ |
-| Scrypt | Configurabil | Memory-hard ✅ |
-| HMAC-SHA256 | 256-bit | 128-bit ⚠️ |
-
-**Legendă**:
-- ✅ = Rezistent la quantum
-- ⚠️ = Vulnerabil la quantum dar calculațional impracticabil
-
-### De Ce Post-Cuantică?
-
-Calculatoarele cuantice viitoare vor sparge criptarea actuală:
-- **RSA**: Vulnerabil la algoritmul lui Shor
-- **ECC**: Vulnerabil la algoritmul lui Shor
-- **AES**: Puterea înjumătățită de algoritmul lui Grover
-- **Kyber**: Imun la atacurile cuantice cunoscute
-
-PQC Wallet protejează datele dumneavoastră astăzi și în viitorul cuantic.
+- Datele nu depind de RSA sau ECC, deci algoritmul lui Shor nu li se aplică.
+  Grover reduce teoretic marja pentru AES-256, care rămâne adecvată.
+- Cheia secretă ML-KEM este stocată local, criptată cu o cheie derivată din
+  parolă. ML-KEM nu adaugă protecție împotriva ghicirii offline a parolei;
+  aceasta depinde de puterea parolei și de scrypt.
+- ML-KEM se bazează pe Module-LWE. Nu se cunosc atacuri cuantice eficiente, dar
+  aceasta este o ipoteză, nu o demonstrație.
+- Aplicația nu protejează datele pe un sistem compromis în timp ce este deschisă.
+- Nu există audit independent și nici validare FIPS 140-3.

@@ -51,13 +51,16 @@ if(WIN32)
     )
 else()
     # Unix/Linux paths
-    find_path(OQS_INCLUDE_DIR oqs/oqs.h PATHS 
-        ${CMAKE_CURRENT_SOURCE_DIR}/liboqs/build/include
+    # HINTS: prefer the project copy over one installed under /usr/local.
+    find_path(OQS_INCLUDE_DIR oqs/oqs.h
+        HINTS ${CMAKE_CURRENT_SOURCE_DIR}/liboqs/build/include
+        PATHS
         /usr/local/include
         /usr/include
     )
-    find_library(OQS_LIBRARY oqs PATHS 
-        ${CMAKE_CURRENT_SOURCE_DIR}/liboqs/build/lib
+    find_library(OQS_LIBRARY oqs
+        HINTS ${CMAKE_CURRENT_SOURCE_DIR}/liboqs/build/lib
+        PATHS
         /usr/local/lib
         /usr/lib
     )

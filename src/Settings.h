@@ -58,7 +58,6 @@ public:
     // Getters
     bool GetEnableNotifications() const { return enableNotifications; }
     bool GetEnableAutoBackup() const { return enableAutoBackup; }
-    int GetSecurityLevel() const { return securityLevel; }
     int GetBackupRetentionDays() const { return backupRetentionDays; }
     bool GetEnableLogging() const { return enableLogging; }
     std::string GetTheme() const { return theme; }
@@ -66,7 +65,6 @@ public:
     // Setters
     void SetEnableNotifications(bool value) { enableNotifications = value; }
     void SetEnableAutoBackup(bool value) { enableAutoBackup = value; }
-    void SetSecurityLevel(int value) { securityLevel = value; }
     void SetBackupRetentionDays(int value) { backupRetentionDays = value; }
     void SetEnableLogging(bool value) { enableLogging = value; }
     void SetTheme(const std::string& value) { theme = value; themeChanged = true; }
@@ -123,7 +121,6 @@ private:
     // Settings values
     bool enableNotifications;
     bool enableAutoBackup;
-    int securityLevel;          // 1=Standard, 2=High, 3=Maximum
     int backupRetentionDays;
     bool enableLogging;
     std::string theme;          // "Dark", "Light", "Auto"

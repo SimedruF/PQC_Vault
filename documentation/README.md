@@ -781,4 +781,4 @@ For issues or questions:
 
 ---
 
-**Note**: The current V4 login format uses ML-KEM-768 from liboqs, standardized in NIST FIPS 203. Existing V2/V3 Kyber files are read only for automatic migration after successful authentication. Archives use password-derived AES-256-GCM.
+**Note**: The current V5 login format uses ML-KEM-768 from liboqs, standardized in NIST FIPS 203. Existing V1-V3 Kyber files and V4 ML-KEM files are read only for automatic migration after successful authentication. Archives use password-derived AES-256-GCM.

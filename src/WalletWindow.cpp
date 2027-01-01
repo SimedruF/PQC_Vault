@@ -32,7 +32,6 @@ WalletWindow::WalletWindow() : shouldClose(false), showSettings(false), showArch
         // Use default values if settings fail to load
         tempEnableNotifications = true;
         tempEnableAutoBackup = false;
-        tempSecurityLevel = 2;
         tempBackupRetentionDays = 30;
         tempEnableLogging = true;
         tempThemeIndex = 0; // Dark theme
@@ -541,24 +540,11 @@ void WalletWindow::DrawSettings() {
         ImGui::Spacing();
         
         // Security Settings
-        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "[SHIELD] Security Level");
-        ImGui::RadioButton("Standard##security", &tempSecurityLevel, 1);
-        ImGui::SameLine();
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Basic post-quantum security (faster)");
-        }
-        
-        ImGui::RadioButton("High##security", &tempSecurityLevel, 2);
-        ImGui::SameLine();
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Enhanced security with stronger parameters (recommended)");
-        }
-        
-        ImGui::RadioButton("Maximum##security", &tempSecurityLevel, 3);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Maximum security with highest protection (slower)");
-        }
-        
+        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "[SHIELD] Encryption");
+        ImGui::TextWrapped("Account: ML-KEM-768, scrypt and AES-256-GCM");
+        ImGui::TextWrapped("Archives and database: scrypt and AES-256-GCM");
+        ImGui::TextDisabled("Fixed parameters. Protection depends on a strong master password.");
+
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
@@ -588,9 +574,6 @@ void WalletWindow::DrawSettings() {
         
         // Current Status
         ImGui::TextColored(ImVec4(themeColors.infoText[0], themeColors.infoText[1], themeColors.infoText[2], themeColors.infoText[3]), "💡 Current Status:");
-        ImGui::Text("Security Level: %s", 
-                   tempSecurityLevel == 1 ? "Standard" : 
-                   tempSecurityLevel == 2 ? "High" : "Maximum");
         ImGui::Text("Theme: %s", themes[tempThemeIndex]);
         ImGui::Text("Backups: %s", tempEnableAutoBackup ? "Enabled" : "Disabled");
         
@@ -617,7 +600,6 @@ void WalletWindow::DrawSettings() {
             
             settings.SetEnableNotifications(tempEnableNotifications);
             settings.SetEnableAutoBackup(tempEnableAutoBackup);
-            settings.SetSecurityLevel(tempSecurityLevel);
             settings.SetBackupRetentionDays(tempBackupRetentionDays);
             settings.SetEnableLogging(tempEnableLogging);
             
@@ -684,7 +666,6 @@ void WalletWindow::LoadSettingsToUI() {
     
     tempEnableNotifications = settings.GetEnableNotifications();
     tempEnableAutoBackup = settings.GetEnableAutoBackup();
-    tempSecurityLevel = settings.GetSecurityLevel();
     tempBackupRetentionDays = settings.GetBackupRetentionDays();
     tempEnableLogging = settings.GetEnableLogging();
     

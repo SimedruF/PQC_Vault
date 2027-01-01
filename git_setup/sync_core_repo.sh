@@ -55,7 +55,7 @@ while (($# > 0)); do
     esac
 done
 
-for required_command in git realpath rsync; do
+for required_command in git python3 realpath rsync; do
     command -v "$required_command" >/dev/null 2>&1 || \
         fail "comanda '$required_command' nu este instalata."
 done
@@ -184,6 +184,15 @@ else
     printf 'Mod:         SIMULARE (nu se modifica fisiere)\n\n'
 fi
 
+# Opreste inainte de orice copiere daca fisierele publicabile contin secrete.
+# Ruleaza si in simulare. Valorile gasite nu sunt afisate.
+if ! (cd -- "$SOURCE_DIR" && python3 git_setup/secret_scan.py \
+        "${ROOT_FILES[@]}" "${MANAGED_DIRECTORIES[@]}" \
+        git_setup/sync_core_repo.sh git_setup/secret_scan.py); then
+    fail "scanarea pentru secrete nu a trecut; nu s-a copiat nimic."
+fi
+printf '\n'
+
 for root_file in "${ROOT_FILES[@]}"; do
     sync_file "$root_file"
 done
@@ -193,12 +202,13 @@ sync_file "windows/setup_windows.bat" "setup_windows.bat"
 sync_file "windows/create_desktop_shortcut_windows.bat" \
     "create_desktop_shortcut_windows.bat"
 
-# Publica utilitarul de sincronizare fara vechiul script de initializare.
+# Publica utilitarele de sincronizare si scanare, fara vechiul script de initializare.
 validate_managed_path "git_setup"
 rsync \
     "${RSYNC_OPTIONS[@]}" \
     --delete-excluded \
     --include=/sync_core_repo.sh \
+    --include=/secret_scan.py \
     --exclude='*' \
     "$SOURCE_DIR/git_setup/" \
     "$TARGET_DIR/git_setup/"

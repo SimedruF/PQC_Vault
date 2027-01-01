@@ -1,5 +1,10 @@
 # Extragerea parolei din fișierul simedruf.enc
 
+> Notă istorică: acest ghid descrie numai formatul V1, nesigur, în care cheia
+> secretă Kyber era stocată în clar. Nu se aplică formatului curent V5, unde
+> cheia secretă este criptată cu o cheie derivată din parolă. Kyber768 este
+> versiunea pre-standard; standardul NIST este ML-KEM (FIPS 203).
+
 ## Răspuns scurt
 Parola din fișierul `users/simedruf.enc` este: **`[parolă eliminată]`**
 

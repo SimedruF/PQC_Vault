@@ -46,7 +46,6 @@ private:
     // Settings UI state
     bool tempEnableNotifications;
     bool tempEnableAutoBackup;
-    int tempSecurityLevel;
     int tempBackupRetentionDays;
     bool tempEnableLogging;
     int tempThemeIndex;

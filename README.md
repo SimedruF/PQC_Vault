@@ -69,13 +69,25 @@ Clone the project and build liboqs inside the project directory:
 git clone https://github.com/SimedruF/PQCWallet-Core.git
 cd PQCWallet-Core
 
-git clone https://github.com/open-quantum-safe/liboqs.git liboqs
+git clone --branch 0.17.0 --depth 1 \
+  https://github.com/open-quantum-safe/liboqs.git liboqs
 cmake -S liboqs -B liboqs/build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DOQS_BUILD_ONLY_LIB=ON \
   -DBUILD_SHARED_LIBS=OFF
 cmake --build liboqs/build --parallel 2
 ```
+
+Use the pinned liboqs release rather than `main`, which carries development
+versions. Kyber-768 must stay enabled: it is needed to migrate V1-V3 user files.
+On Linux, CMake prefers the project copy in `liboqs/build` over one installed
+under `/usr/local`. An existing build directory keeps its cached path; after
+changing liboqs, reconfigure with `-UOQS_LIBRARY -UOQS_INCLUDE_DIR` and check
+the `Found liboqs` line.
+
+The current sources were tested with liboqs 0.17.0 and Dear ImGui 1.93.2 WIP
+(docking branch, commit `b8287e786`). Run the full test suite before changing
+either version.
 
 Configure, compile, and test PQCWallet:
 
@@ -160,6 +172,10 @@ Review the itemized changes, then apply them:
 ```bash
 ./git_setup/sync_core_repo.sh --apply
 ```
+
+Before copying, the script runs `git_setup/secret_scan.py` and stops if it finds
+passwords, keys, tokens, or private data files. CI runs the same scan over the
+files and the Git history. It is a safety net, not a replacement for review.
 
 The script synchronizes the explicit public-file manifest, removes obsolete
 files only inside managed directories, and refuses to apply over a dirty target

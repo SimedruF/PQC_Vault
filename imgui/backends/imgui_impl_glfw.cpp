@@ -8,15 +8,15 @@
 //  [X] Platform: Mouse support. Can discriminate Mouse/TouchScreen/Pen (Windows only).
 //  [X] Platform: Keyboard support. Since 1.87 we are using the io.AddKeyEvent() function. Pass ImGuiKey values to all key functions e.g. ImGui::IsKeyPressed(ImGuiKey_Space). [Legacy GLFW_KEY_* values are obsolete since 1.87 and not supported since 1.91.5]
 //  [X] Platform: Gamepad support. Enable with 'io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad'.
-//  [X] Platform: Mouse cursor shape and visibility (ImGuiBackendFlags_HasMouseCursors) with GLFW 3.1+. Resizing cursors requires GLFW 3.4+! Disable with 'io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange'.
+//  [X] Platform: Mouse cursor shape and visibility (ImGuiBackendFlags_HasMouseCursors) with GLFW 3.1+. Resizing cursors require GLFW 3.4+! Disable with 'io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange'.
 //  [X] Platform: Multi-viewport support (multiple windows). Enable with 'io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable'.
 //  [X] Multiple Dear ImGui contexts support.
 // Missing features or Issues:
-//  [ ] Platform: Touch events are only correctly identified as Touch on Windows. This create issues with some interactions. GLFW doesn't provide a way to identify touch inputs from mouse inputs, we cannot call io.AddMouseSourceEvent() to identify the source. We provide a Windows-specific workaround.
+//  [ ] Platform: Touch events are only correctly identified as Touch on Windows. This creates issues with some interactions. GLFW doesn't provide a way to distinguish touch inputs from mouse inputs, so we cannot call io.AddMouseSourceEvent() to identify the source. We provide a Windows-specific workaround.
 //  [ ] Platform: Missing ImGuiMouseCursor_Wait and ImGuiMouseCursor_Progress cursors.
-//  [ ] Platform: Multi-viewport: Missing ImGuiBackendFlags_HasParentViewport support. The viewport->ParentViewportID field is ignored, and therefore io.ConfigViewportsNoDefaultParent has no effect either.
+//  [ ] Platform: Multi-viewport: Missing ImGuiBackendFlags_HasParentViewport support on platforms other than X11. The viewport->ParentViewportID field is ignored there, and therefore io.ConfigViewportsNoDefaultParent has no effect either.
 
-// You can use unmodified imgui_impl_* files in your project. See examples/ folder for examples of using this.
+// You can use unmodified imgui_impl_* files in your project. See the examples/ folder for examples of using this.
 // Prefer including the entire imgui/ repository into your project (either as a copy or as a submodule), and only build the backends you need.
 // Learn about Dear ImGui:
 // - FAQ                  https://dearimgui.com/faq
@@ -32,10 +32,15 @@
 // CHANGELOG
 // (minor and older changes stripped away, please see git history for details)
 //  2026-XX-XX: Platform: Added support for multiple windows via the ImGuiPlatformIO interface.
+//  2026-12-16: [Docking] X11: Added support for window parenting (viewport->ParentViewportId field ImGuiBackendFlags_HasParentViewport flag) on X11 systems. (#9652)
+//  2026-12-16: X11: Fixed io.DisplayFramebufferScale occasionally being incorrect during resizing when Wayland support is disabled. (#8920, #8921, #9109, #9116, #9225)
+//  2026-12-08: [Docking] Avoid calling glfwSetWindowAttrib(window, GLFW_MOUSE_PASSTHROUGH) every frame. Avoid updating monitor work areas infos every frame on macOS/Linux (amend 2025-02-21 change) (#9646, #8415). Avoid polling GLFW_HOVERED when viewports are disabled or on macOS.
+//  2026-12-07: Inputs: Windows/X11/Wayland: if GLFW_LOCK_KEY_MODS is set (GLFW 3.3++): when NumLock is disabled, translate keypad keys to their respective alternative (7=Home, 8=UpArrow, 9=PageUp, etc.). (#9627)
+//  2026-09-15: [Docking] Fixed applying mouse cursor shapes to secondary viewports (broken in 1.92.6, 2025-12-10).
 //  2026-04-21: Added a Win32-specific implementation of ImGui_ImplGlfw_GetContentScaleXXXX functions for legacy GLFW 3.2.
 //  2026-03-25: Mouse cursor is properly restored if changed by user app/code while using glfwSetInputMode(..., GLFW_CURSOR_DISABLED) or ImGuiConfigFlags_NoMouseCursorChange. Amend change from 2025-12-10.
 //  2026-02-10: Try to set IMGUI_IMPL_GLFW_DISABLE_X11 / IMGUI_IMPL_GLFW_DISABLE_WAYLAND automatically if corresponding headers are not accessible. (#9225)
-//  2026-01-25: [Docking] Improve workarounds for cases where GLFW is unable to provide any reliable monitor info. Preserve existing monitor list when none of the new one is valid. (#9195, #7902, #5683)
+//  2026-01-25: [Docking] Improve workarounds for cases where GLFW is unable to provide any reliable monitor info. Preserve existing monitor list when none of the new ones is valid. (#9195, #7902, #5683)
 //  2026-01-18: [Docking] Dynamically load X11 functions to avoid -lx11 linking requirement introduced on 2025-09-10.
 //  2025-12-12: Added IMGUI_IMPL_GLFW_DISABLE_X11 / IMGUI_IMPL_GLFW_DISABLE_WAYLAND to forcefully disable either.
 //  2025-12-10: Avoid repeated glfwSetCursor()/glfwSetInputMode() calls when unnecessary. Lowers overhead for very high framerates (e.g. 10k+ FPS).
@@ -50,7 +55,7 @@
 //  2025-04-26: [Docking] Disable multi-viewports under Wayland. (#8587)
 //  2025-03-10: Map GLFW_KEY_WORLD_1 and GLFW_KEY_WORLD_2 into ImGuiKey_Oem102.
 //  2025-03-03: Fixed clipboard handler assertion when using GLFW <= 3.2.1 compiled with asserts enabled.
-//  2025-02-21: [Docking] Update monitors and work areas information every frame, as the later may change regardless of monitor changes. (#8415)
+//  2025-02-21: [Docking] Update monitors and work areas information every frame, as the latter may change regardless of monitor changes. (#8415)
 //  2024-11-05: [Docking] Added Linux workaround for spurious mouse up events emitted while dragging and creating new viewport. (#3158, #7733, #7922)
 //  2024-08-22: Moved some OS/backend related function pointers from ImGuiIO to ImGuiPlatformIO:
 //               - io.GetClipboardTextFn    -> platform_io.Platform_GetClipboardTextFn
@@ -212,6 +217,7 @@
 #define GLFW_HAS_GETKEYNAME             (GLFW_VERSION_COMBINED >= 3200) // 3.2+ glfwGetKeyName()
 #define GLFW_HAS_GETERROR               (GLFW_VERSION_COMBINED >= 3300) // 3.3+ glfwGetError()
 #define GLFW_HAS_GETPLATFORM            (GLFW_VERSION_COMBINED >= 3400) // 3.4+ glfwGetPlatform()
+#define GLFW_HAS_LOCK_KEY_MODS          (GLFW_VERSION_COMBINED >= 3300) // 3.3+ GLFW_LOCK_KEY_MODS, GLFW_MOD_NUM_LOCK
 
 // Map GLFWWindow* to ImGuiContext*.
 // - Would be simpler if we could use glfwSetWindowUserPointer()/glfwGetWindowUserPointer(), but this is a single and shared resource.
@@ -234,6 +240,8 @@ enum GlfwClientApi
 typedef Atom (*PFN_XInternAtom)(Display*, const char* ,Bool);
 typedef int  (*PFN_XChangeProperty)(Display*, Window, Atom, Atom, int, int, const unsigned char*, int);
 typedef int  (*PFN_XChangeWindowAttributes)(Display*, Window, unsigned long, XSetWindowAttributes*);
+typedef int  (*PFN_XDeleteProperty)(Display*, Window, Atom);
+typedef int  (*PFN_XSetTransientForHint)(Display*, Window, Window);
 typedef int  (*PFN_XFlush)(Display*);
 #endif
 
@@ -253,8 +261,11 @@ struct ImGui_ImplGlfw_Data
     bool                    MouseIgnoreButtonUp;
     ImVec2                  LastValidMousePos;
     GLFWwindow*             KeyOwnerWindows[GLFW_KEY_LAST];
+    bool                    IsX11;
     bool                    IsWayland;
+    bool                    IsLockKeyMods;
     bool                    InstalledCallbacks;
+    bool                    WantUpdateMonitors;
     bool                    CallbacksChainForAllWindows;
     char                    BackendPlatformName[40];
 #ifdef EMSCRIPTEN_USE_EMBEDDED_GLFW3
@@ -280,6 +291,8 @@ struct ImGui_ImplGlfw_Data
     PFN_XInternAtom             XInternAtom;
     PFN_XChangeProperty         XChangeProperty;
     PFN_XChangeWindowAttributes XChangeWindowAttributes;
+    PFN_XDeleteProperty         XDeleteProperty;
+    PFN_XSetTransientForHint    XSetTransientForHint;
     PFN_XFlush                  XFlush;
 #endif
 
@@ -287,10 +300,10 @@ struct ImGui_ImplGlfw_Data
 };
 
 // Backend data stored in io.BackendPlatformUserData to allow support for multiple Dear ImGui contexts
-// It is STRONGLY preferred that you use docking branch with multi-viewports (== single Dear ImGui context + multiple windows) instead of multiple Dear ImGui contexts.
+// It is STRONGLY preferred that you use the docking branch with multi-viewports (== single Dear ImGui context + multiple windows) instead of multiple Dear ImGui contexts.
 // FIXME: multi-context support is not well tested and probably dysfunctional in this backend.
-// - Because glfwPollEvents() process all windows and some events may be called outside of it, you will need to register your own callbacks
-//   (passing install_callbacks=false in ImGui_ImplGlfw_InitXXX functions), set the current dear imgui context and then call our callbacks.
+// - Because glfwPollEvents() processes all windows and some events may be called outside of it, you will need to register your own callbacks
+//   (passing install_callbacks=false in ImGui_ImplGlfw_InitXXX functions), set the current Dear ImGui context and then call our callbacks.
 // - Otherwise we may need to store a GLFWWindow* -> ImGuiContext* map and handle this in the backend, adding a little bit of extra complexity to it.
 // FIXME: some shared resources (mouse cursor shape, gamepad) are mishandled when using multi-context.
 namespace ImGui { extern ImGuiIO& GetIO(ImGuiContext*); }
@@ -307,11 +320,23 @@ static ImGui_ImplGlfw_Data* ImGui_ImplGlfw_GetBackendData(GLFWwindow* window)
 }
 
 // Forward Declarations
-static void ImGui_ImplGlfw_UpdateMonitors();
 static void ImGui_ImplGlfw_InitMultiViewportSupport();
 static void ImGui_ImplGlfw_ShutdownMultiViewportSupport();
+static void ImGui_ImplGlfw_SetWindowMousePassthrough(ImGuiViewport* viewport, bool enabled);
+static void ImGui_ImplGlfw_UpdateMonitors();
 
 // Functions
+static bool ImGui_ImplGlfw_IsX11()
+{
+#if !GLFW_HAS_X11
+    return false;
+#elif GLFW_HAS_GETPLATFORM
+    return glfwGetPlatform() == GLFW_PLATFORM_X11;
+#else
+    return glfwGetX11Display() != nullptr;
+#endif
+}
+
 static bool ImGui_ImplGlfw_IsWayland()
 {
 #if !GLFW_HAS_WAYLAND
@@ -322,7 +347,7 @@ static bool ImGui_ImplGlfw_IsWayland()
     const char* version = glfwGetVersionString();
     if (strstr(version, "Wayland") == nullptr) // e.g. Ubuntu 22.04 ships with GLFW 3.3.6 compiled without Wayland
         return false;
-#ifdef GLFW_EXPOSE_NATIVE_X11
+#if GLFW_HAS_X11
     if (glfwGetX11Display() != nullptr)
         return false;
 #endif
@@ -330,10 +355,20 @@ static bool ImGui_ImplGlfw_IsWayland()
 #endif
 }
 
-// Not static to allow third-party code to use that if they want to (but undocumented)
-ImGuiKey ImGui_ImplGlfw_KeyToImGuiKey(int keycode, int scancode);
-ImGuiKey ImGui_ImplGlfw_KeyToImGuiKey(int keycode, int scancode)
+// Not static, to allow third-party code to use that if they want to (but undocumented)
+ImGuiKey ImGui_ImplGlfw_KeyToImGuiKey(GLFWwindow* window, int keycode, int scancode, int mods);
+ImGuiKey ImGui_ImplGlfw_KeyToImGuiKey(GLFWwindow* window, int keycode, int scancode, int mods)
 {
+#if GLFW_HAS_LOCK_KEY_MODS && !defined(__APPLE__)
+    // GLFW reports keypad keys as such regardless of the NumLock state (see https://github.com/glfw/glfw/issues/946).
+    // If the application enabled GLFW_LOCK_KEY_MODS we can tell when NumLock is off, and submit the navigation keys
+    // that the keypad keys then act as. Note that macOS has no NumLock and GLFW never reports GLFW_MOD_NUM_LOCK there. (#9627)
+    const bool numlock = ((keycode >= GLFW_KEY_KP_0 && keycode <= GLFW_KEY_KP_EQUAL) && glfwGetInputMode(window, GLFW_LOCK_KEY_MODS)) ? (mods & GLFW_MOD_NUM_LOCK) : true;
+#else
+    const bool numlock = true;
+    IM_UNUSED(mods);
+    IM_UNUSED(window);
+#endif
     IM_UNUSED(scancode);
     switch (keycode)
     {
@@ -370,17 +405,17 @@ ImGuiKey ImGui_ImplGlfw_KeyToImGuiKey(int keycode, int scancode)
         case GLFW_KEY_NUM_LOCK: return ImGuiKey_NumLock;
         case GLFW_KEY_PRINT_SCREEN: return ImGuiKey_PrintScreen;
         case GLFW_KEY_PAUSE: return ImGuiKey_Pause;
-        case GLFW_KEY_KP_0: return ImGuiKey_Keypad0;
-        case GLFW_KEY_KP_1: return ImGuiKey_Keypad1;
-        case GLFW_KEY_KP_2: return ImGuiKey_Keypad2;
-        case GLFW_KEY_KP_3: return ImGuiKey_Keypad3;
-        case GLFW_KEY_KP_4: return ImGuiKey_Keypad4;
-        case GLFW_KEY_KP_5: return ImGuiKey_Keypad5;
-        case GLFW_KEY_KP_6: return ImGuiKey_Keypad6;
-        case GLFW_KEY_KP_7: return ImGuiKey_Keypad7;
-        case GLFW_KEY_KP_8: return ImGuiKey_Keypad8;
-        case GLFW_KEY_KP_9: return ImGuiKey_Keypad9;
-        case GLFW_KEY_KP_DECIMAL: return ImGuiKey_KeypadDecimal;
+        case GLFW_KEY_KP_0: return numlock ? ImGuiKey_Keypad0 : ImGuiKey_Insert;
+        case GLFW_KEY_KP_1: return numlock ? ImGuiKey_Keypad1 : ImGuiKey_End;
+        case GLFW_KEY_KP_2: return numlock ? ImGuiKey_Keypad2 : ImGuiKey_DownArrow;
+        case GLFW_KEY_KP_3: return numlock ? ImGuiKey_Keypad3 : ImGuiKey_PageDown;
+        case GLFW_KEY_KP_4: return numlock ? ImGuiKey_Keypad4 : ImGuiKey_LeftArrow;
+        case GLFW_KEY_KP_5: return numlock ? ImGuiKey_Keypad5 : ImGuiKey_None;
+        case GLFW_KEY_KP_6: return numlock ? ImGuiKey_Keypad6 : ImGuiKey_RightArrow;
+        case GLFW_KEY_KP_7: return numlock ? ImGuiKey_Keypad7 : ImGuiKey_Home;
+        case GLFW_KEY_KP_8: return numlock ? ImGuiKey_Keypad8 : ImGuiKey_UpArrow;
+        case GLFW_KEY_KP_9: return numlock ? ImGuiKey_Keypad9 : ImGuiKey_PageUp;
+        case GLFW_KEY_KP_DECIMAL: return numlock ? ImGuiKey_KeypadDecimal : ImGuiKey_Delete;
         case GLFW_KEY_KP_DIVIDE: return ImGuiKey_KeypadDivide;
         case GLFW_KEY_KP_MULTIPLY: return ImGuiKey_KeypadMultiply;
         case GLFW_KEY_KP_SUBTRACT: return ImGuiKey_KeypadSubtract;
@@ -481,7 +516,7 @@ void ImGui_ImplGlfw_MouseButtonCallback(GLFWwindow* window, int button, int acti
     if (bd->PrevUserCallbackMousebutton != nullptr && ImGui_ImplGlfw_ShouldChainCallback(bd, window))
         bd->PrevUserCallbackMousebutton(window, button, action, mods);
 
-    // Workaround for Linux: ignore mouse up events which are following an focus loss following a viewport creation
+    // Workaround for Linux: ignore mouse up events which are following a focus loss following a viewport creation
     if (bd->MouseIgnoreButtonUp && action == GLFW_RELEASE)
         return;
 
@@ -510,8 +545,8 @@ void ImGui_ImplGlfw_ScrollCallback(GLFWwindow* window, double xoffset, double yo
 static int ImGui_ImplGlfw_TranslateUntranslatedKey(int key, int scancode)
 {
 #if GLFW_HAS_GETKEYNAME && !defined(EMSCRIPTEN_USE_EMBEDDED_GLFW3)
-    // GLFW 3.1+ attempts to "untranslate" keys, which goes the opposite of what every other framework does, making using lettered shortcuts difficult.
-    // (It had reasons to do so: namely GLFW is/was more likely to be used for WASD-type game controls rather than lettered shortcuts, but IHMO the 3.1 change could have been done differently)
+    // GLFW 3.1+ attempts to "untranslate" keys, which does the opposite of what every other framework does, making using lettered shortcuts difficult.
+    // (It had reasons to do so: namely GLFW is/was more likely to be used for WASD-type game controls rather than lettered shortcuts, but IMHO the 3.1 change could have been done differently)
     // See https://github.com/glfw/glfw/issues/1502 for details.
     // Adding a workaround to undo this (so our keys are translated->untranslated->translated, likely a lossy process).
     // This won't cover edge cases but this is at least going to cover common cases.
@@ -557,7 +592,7 @@ void ImGui_ImplGlfw_KeyCallback(GLFWwindow* window, int keycode, int scancode, i
 
     keycode = ImGui_ImplGlfw_TranslateUntranslatedKey(keycode, scancode);
 
-    ImGuiKey imgui_key = ImGui_ImplGlfw_KeyToImGuiKey(keycode, scancode);
+    ImGuiKey imgui_key = ImGui_ImplGlfw_KeyToImGuiKey(window, keycode, scancode, mods);
     io.AddKeyEvent(imgui_key, (action == GLFW_PRESS));
     io.SetKeyEventNativeData(imgui_key, keycode, scancode); // To support legacy indexing (<1.87 user code)
 }
@@ -628,7 +663,9 @@ void ImGui_ImplGlfw_CharCallback(GLFWwindow* window, unsigned int c)
 
 void ImGui_ImplGlfw_MonitorCallback(GLFWmonitor*, int)
 {
-    // This function is technically part of the API even if we stopped using the callback, so leaving it around.
+    // Monitor connected/disconnected: refresh the list on next NewFrame (outside of Windows we don't poll every frame).
+    if (ImGui_ImplGlfw_Data* bd = ImGui_ImplGlfw_GetBackendData())
+        bd->WantUpdateMonitors = true;
 }
 
 #ifdef EMSCRIPTEN_USE_EMBEDDED_GLFW3
@@ -696,9 +733,9 @@ void ImGui_ImplGlfw_RestoreCallbacks(GLFWwindow* window)
     bd->PrevUserCallbackMonitor = nullptr;
 }
 
-// Set to 'true' to enable chaining installed callbacks for all windows (including secondary viewports created by backends or by user).
+// Set to 'true' to enable chaining installed callbacks for all windows (including secondary viewports created by backends or by the user).
 // This is 'false' by default meaning we only chain callbacks for the main viewport.
-// We cannot set this to 'true' by default because user callbacks code may be not testing the 'window' parameter of their callback.
+// We cannot set this to 'true' by default because user callback code may not be testing the 'window' parameter of their callback.
 // If you set this to 'true' your user callback code will need to make sure you are testing the 'window' parameter.
 void ImGui_ImplGlfw_SetCallbacksChainForAllWindows(bool chain_for_all_windows)
 {
@@ -710,7 +747,7 @@ void ImGui_ImplGlfw_SetCallbacksChainForAllWindows(bool chain_for_all_windows)
 #if EMSCRIPTEN_USE_PORT_CONTRIB_GLFW3 >= 34020240817
 void ImGui_ImplGlfw_EmscriptenOpenURL(const char* url) { if (url) emscripten::glfw3::OpenURL(url); }
 #else
-EM_JS(void, ImGui_ImplGlfw_EmscriptenOpenURL, (const char* url), { url = url ? UTF8ToString(url) : null; if (url) window.open(url, '_blank'); });
+EM_JS(void, ImGui_ImplGlfw_EmscriptenOpenURL, (const char* url), { url = url ? UTF8ToString(url) : null; if (url) window.open(url, '_blank', 'noopener'); });
 #endif
 #endif
 
@@ -726,16 +763,21 @@ static bool ImGui_ImplGlfw_Init(GLFWwindow* window, bool install_callbacks, Glfw
     bd->Context = ImGui::GetCurrentContext();
     bd->Window = window;
     bd->Time = 0.0;
+    bd->IsX11 = ImGui_ImplGlfw_IsX11();
     bd->IsWayland = ImGui_ImplGlfw_IsWayland();
     ImGui_ImplGlfw_ContextMap_Add(window, bd->Context);
 
-    snprintf(bd->BackendPlatformName, sizeof(bd->BackendPlatformName), "imgui_impl_glfw (%d)%s", GLFW_VERSION_COMBINED, bd->IsWayland ? " (Wayland)" : "");
+    snprintf(bd->BackendPlatformName, sizeof(bd->BackendPlatformName), "imgui_impl_glfw (%d)%s%s", GLFW_VERSION_COMBINED, bd->IsX11 ? " (X11)" : "", bd->IsWayland ? " (Wayland)" : "");
     io.BackendPlatformUserData = (void*)bd;
     io.BackendPlatformName = bd->BackendPlatformName;
 #if GLFW_HAS_CREATECURSOR
     io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;         // We can honor GetMouseCursor() values (optional)
 #endif
     io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;          // We can honor io.WantSetMousePos requests (optional, rarely used)
+
+#if GLFW_HAS_LOCK_KEY_MODS
+    bd->IsLockKeyMods = glfwGetInputMode(window, GLFW_LOCK_KEY_MODS);
+#endif
 
     bool has_viewports = false;
 #ifndef __EMSCRIPTEN__
@@ -747,7 +789,7 @@ static bool ImGui_ImplGlfw_Init(GLFWwindow* window, bool install_callbacks, Glfw
     if (has_viewports)
         io.BackendFlags |= ImGuiBackendFlags_PlatformHasViewports;  // We can create multi-viewports on the Platform side (optional)
 #endif
-#if GLFW_HAS_MOUSE_PASSTHROUGH || GLFW_HAS_WINDOW_HOVERED
+#if GLFW_HAS_WINDOW_HOVERED && !defined(__APPLE__)
     io.BackendFlags |= ImGuiBackendFlags_HasMouseHoveredViewport; // We can call io.AddMouseViewportEvent() with correct data (optional)
 #endif
 
@@ -797,7 +839,7 @@ static bool ImGui_ImplGlfw_Init(GLFWwindow* window, bool install_callbacks, Glfw
         ImGui_ImplGlfw_InstallCallbacks(window);
 
     // Update monitor a first time during init
-    // (note: monitor callback are broken in GLFW 3.2 and earlier, see github.com/glfw/glfw/issues/784)
+    // (note: monitor callbacks are broken in GLFW 3.2 and earlier, see github.com/glfw/glfw/issues/784)
     ImGui_ImplGlfw_UpdateMonitors();
     glfwSetMonitorCallback(ImGui_ImplGlfw_MonitorCallback);
 
@@ -816,15 +858,17 @@ static bool ImGui_ImplGlfw_Init(GLFWwindow* window, bool install_callbacks, Glfw
 
     // Windows: register a WndProc hook so we can intercept some messages.
 #ifdef _WIN32
-    HWND hwnd = (HWND)main_viewport->PlatformHandleRaw;
-    ::SetPropA(hwnd, "IMGUI_BACKEND_DATA", bd);
-    bd->PrevWndProc = (WNDPROC)::GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
-    IM_ASSERT(bd->PrevWndProc != nullptr);
-    ::SetWindowLongPtrW((HWND)main_viewport->PlatformHandleRaw, GWLP_WNDPROC, (LONG_PTR)ImGui_ImplGlfw_WndProc);
+    if (HWND hwnd = (HWND)main_viewport->PlatformHandleRaw)
+    {
+        ::SetPropA(hwnd, "IMGUI_BACKEND_DATA", bd);
+        bd->PrevWndProc = (WNDPROC)::GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        IM_ASSERT(bd->PrevWndProc != nullptr);
+        ::SetWindowLongPtrW((HWND)main_viewport->PlatformHandleRaw, GWLP_WNDPROC, (LONG_PTR)ImGui_ImplGlfw_WndProc);
+    }
 #endif
 
 #if GLFW_HAS_X11
-    if (!bd->IsWayland)
+    if (bd->IsX11)
     {
         // Load X11 module dynamically. Copied from the way that GLFW does it in x11_init.c
 #if defined(__CYGWIN__)
@@ -838,8 +882,11 @@ static bool ImGui_ImplGlfw_Init(GLFWwindow* window, bool install_callbacks, Glfw
         bd->XInternAtom = (PFN_XInternAtom)dlsym(bd->X11Module, "XInternAtom");
         bd->XChangeProperty = (PFN_XChangeProperty)dlsym(bd->X11Module, "XChangeProperty");
         bd->XChangeWindowAttributes = (PFN_XChangeWindowAttributes)dlsym(bd->X11Module, "XChangeWindowAttributes");
+        bd->XDeleteProperty = (PFN_XDeleteProperty)dlsym(bd->X11Module, "XDeleteProperty");
+        bd->XSetTransientForHint = (PFN_XSetTransientForHint)dlsym(bd->X11Module, "XSetTransientForHint");
         bd->XFlush = (PFN_XFlush)dlsym(bd->X11Module, "XFlush");
-        IM_ASSERT(bd->XInternAtom != nullptr && bd->XChangeProperty != nullptr && bd->XChangeWindowAttributes != nullptr && bd->XFlush != nullptr);
+        IM_ASSERT(bd->XInternAtom != nullptr && bd->XChangeProperty != nullptr && bd->XChangeWindowAttributes != nullptr && bd->XFlush != nullptr && bd->XDeleteProperty != nullptr && bd->XSetTransientForHint != nullptr);
+        io.BackendFlags |= ImGuiBackendFlags_HasParentViewport;   // We can honor viewport->ParentViewportId by applying the corresponding parent/child relationship at platform level (optional)
     }
 #endif
 
@@ -901,9 +948,12 @@ void ImGui_ImplGlfw_Shutdown()
     // Windows: restore our WndProc hook
 #ifdef _WIN32
     ImGuiViewport* main_viewport = ImGui::GetMainViewport();
-    ::SetPropA((HWND)main_viewport->PlatformHandleRaw, "IMGUI_BACKEND_DATA", nullptr);
-    ::SetWindowLongPtrW((HWND)main_viewport->PlatformHandleRaw, GWLP_WNDPROC, (LONG_PTR)bd->PrevWndProc);
-    bd->PrevWndProc = nullptr;
+    if (HWND hwnd = (HWND)main_viewport->PlatformHandleRaw)
+    {
+        ::SetPropA(hwnd, "IMGUI_BACKEND_DATA", nullptr);
+        ::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)bd->PrevWndProc);
+        bd->PrevWndProc = nullptr;
+    }
 #endif
 
 #if GLFW_HAS_X11
@@ -913,7 +963,7 @@ void ImGui_ImplGlfw_Shutdown()
 
     io.BackendPlatformName = nullptr;
     io.BackendPlatformUserData = nullptr;
-    io.BackendFlags &= ~(ImGuiBackendFlags_HasMouseCursors | ImGuiBackendFlags_HasSetMousePos | ImGuiBackendFlags_HasGamepad | ImGuiBackendFlags_PlatformHasViewports | ImGuiBackendFlags_HasMouseHoveredViewport);
+    io.BackendFlags &= ~(ImGuiBackendFlags_HasMouseCursors | ImGuiBackendFlags_HasSetMousePos | ImGuiBackendFlags_HasGamepad | ImGuiBackendFlags_PlatformHasViewports | ImGuiBackendFlags_HasMouseHoveredViewport | ImGuiBackendFlags_HasParentViewport);
     platform_io.ClearPlatformHandlers();
     ImGui_ImplGlfw_ContextMap_Remove(bd->Window);
     IM_DELETE(bd);
@@ -924,6 +974,7 @@ static void ImGui_ImplGlfw_UpdateMouseData()
     ImGui_ImplGlfw_Data* bd = ImGui_ImplGlfw_GetBackendData();
     ImGuiIO& io = ImGui::GetIO();
     ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+    const bool viewports_enabled = (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0;
 
     ImGuiID mouse_viewport_id = 0;
     const ImVec2 mouse_pos_prev = io.MousePos;
@@ -940,7 +991,7 @@ static void ImGui_ImplGlfw_UpdateMouseData()
         if (is_window_focused)
         {
             // (Optional) Set OS mouse position from Dear ImGui if requested (rarely used, only when io.ConfigNavMoveSetMousePos is enabled by user)
-            // When multi-viewports are enabled, all Dear ImGui positions are same as OS positions.
+            // When multi-viewports are enabled, all Dear ImGui positions are the same as OS positions.
             if (io.WantSetMousePos)
                 glfwSetCursorPos(window, (double)(mouse_pos_prev.x - viewport->Pos.x), (double)(mouse_pos_prev.y - viewport->Pos.y));
 
@@ -963,22 +1014,24 @@ static void ImGui_ImplGlfw_UpdateMouseData()
             }
         }
 
-        // (Optional) When using multiple viewports: call io.AddMouseViewportEvent() with the viewport the OS mouse cursor is hovering.
-        // If ImGuiBackendFlags_HasMouseHoveredViewport is not set by the backend, Dear imGui will ignore this field and infer the information using its flawed heuristic.
+        // In single viewport mode the hovered viewport is ignored by core (always main viewport), and the main viewport never has _NoInputs:
+        // skip the GLFW_HOVERED/GLFW_MOUSE_PASSTHROUGH queries, which are costly e.g. on macOS (#9646).
+        if (!viewports_enabled)
+            continue;
+
+        // (Optional) When using multiple viewports: call io.AddMouseViewportEvent() with the viewport the OS mouse cursor is hovering over.
+        // If ImGuiBackendFlags_HasMouseHoveredViewport is not set by the backend, Dear ImGui will ignore this field and infer the information using its flawed heuristic.
         // - [X] GLFW >= 3.3 backend ON WINDOWS ONLY does correctly ignore viewports with the _NoInputs flag (since we implement hit via our WndProc hook)
-        //       On other platforms we rely on the library fallbacking to its own search when reporting a viewport with _NoInputs flag.
-        // - [!] GLFW <= 3.2 backend CANNOT correctly ignore viewports with the _NoInputs flag, and CANNOT reported Hovered Viewport because of mouse capture.
-        //       Some backend are not able to handle that correctly. If a backend report an hovered viewport that has the _NoInputs flag (e.g. when dragging a window
+        //       On other platforms we rely on the library falling back to its own search when reporting a viewport with the _NoInputs flag.
+        // - [!] GLFW <= 3.2 backend CANNOT correctly ignore viewports with the _NoInputs flag, and CANNOT report Hovered Viewport because of mouse capture.
+        //       Some backends are not able to handle that correctly. If a backend reports a hovered viewport that has the _NoInputs flag (e.g. when dragging a window
         //       for docking, the viewport has the _NoInputs flag in order to allow us to find the viewport under), then Dear ImGui is forced to ignore the value reported
         //       by the backend, and use its flawed heuristic to guess the viewport behind.
-        // - [X] GLFW backend correctly reports this regardless of another viewport behind focused and dragged from (we need this to find a useful drag and drop target).
+        // - [X] GLFW backend correctly reports this regardless of another viewport being focused and dragged from (we need this to find a useful drag and drop target).
         // FIXME: This is currently only correct on Win32. See what we do below with the WM_NCHITTEST, missing an equivalent for other systems.
         // See https://github.com/glfw/glfw/issues/1236 if you want to help in making this a GLFW feature.
-#if GLFW_HAS_MOUSE_PASSTHROUGH
-        const bool window_no_input = (viewport->Flags & ImGuiViewportFlags_NoInputs) != 0;
-        glfwSetWindowAttrib(window, GLFW_MOUSE_PASSTHROUGH, window_no_input);
-#endif
-#if GLFW_HAS_MOUSE_PASSTHROUGH || GLFW_HAS_WINDOW_HOVERED
+        ImGui_ImplGlfw_SetWindowMousePassthrough(viewport, (viewport->Flags & ImGuiViewportFlags_NoInputs) != 0);
+#if GLFW_HAS_WINDOW_HOVERED && !defined(__APPLE__)
         if (glfwGetWindowAttrib(window, GLFW_HOVERED))
             mouse_viewport_id = viewport->ID;
 #else
@@ -996,12 +1049,21 @@ static void ImGui_ImplGlfw_UpdateMouseCursor()
     ImGui_ImplGlfw_Data* bd = ImGui_ImplGlfw_GetBackendData();
     if ((io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) || glfwGetInputMode(bd->Window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED)
     {
-        bd->LastMouseCursor = nullptr;  // Invalidate so that if user changes underlying cursor we will update it next time we can.
+        bd->LastMouseCursor = nullptr; // Invalidate so that if user changes underlying cursor we will update it next time we can.
         return;
     }
 
     ImGuiMouseCursor imgui_cursor = ImGui::GetMouseCursor();
     ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+
+#if GLFW_HAS_CREATECURSOR
+    GLFWcursor* set_mouse_cursor = bd->MouseCursors[imgui_cursor] ? bd->MouseCursors[imgui_cursor] : bd->MouseCursors[ImGuiMouseCursor_Arrow];
+    if (bd->LastMouseCursor == set_mouse_cursor)
+        set_mouse_cursor = NULL;
+    else
+        bd->LastMouseCursor = set_mouse_cursor;
+#endif
+
     for (int n = 0; n < platform_io.Viewports.Size; n++)
     {
         GLFWwindow* window = (GLFWwindow*)platform_io.Viewports[n]->PlatformHandle;
@@ -1019,12 +1081,8 @@ static void ImGui_ImplGlfw_UpdateMouseCursor()
             // Show OS mouse cursor
             // FIXME-PLATFORM: Unfocused windows seems to fail changing the mouse cursor with GLFW 3.2, but 3.3 works here.
 #if GLFW_HAS_CREATECURSOR
-            GLFWcursor* cursor = bd->MouseCursors[imgui_cursor] ? bd->MouseCursors[imgui_cursor] : bd->MouseCursors[ImGuiMouseCursor_Arrow];
-            if (bd->LastMouseCursor != cursor)
-            {
-                glfwSetCursor(window, cursor);
-                bd->LastMouseCursor = cursor;
-            }
+            if (set_mouse_cursor)
+                glfwSetCursor(window, set_mouse_cursor);
 #endif
             glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
         }
@@ -1086,7 +1144,9 @@ static void ImGui_ImplGlfw_UpdateGamepads()
 
 static void ImGui_ImplGlfw_UpdateMonitors()
 {
+    ImGui_ImplGlfw_Data* bd = ImGui_ImplGlfw_GetBackendData();
     ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+    bd->WantUpdateMonitors = false;
     int monitors_count = 0;
     GLFWmonitor** glfw_monitors = glfwGetMonitors(&monitors_count);
 
@@ -1181,9 +1241,9 @@ static void ImGui_ImplGlfw_GetWindowSizeAndFramebufferScale(GLFWwindow* window, 
     glfwGetFramebufferSize(window, &display_w, &display_h);
     float fb_scale_x = (w > 0) ? (float)display_w / (float)w : 1.0f;
     float fb_scale_y = (h > 0) ? (float)display_h / (float)h : 1.0f;
-#if GLFW_HAS_WAYLAND
+#if GLFW_HAS_X11
     ImGui_ImplGlfw_Data* bd = ImGui_ImplGlfw_GetBackendData(window);
-    if (!bd->IsWayland)
+    if (bd->IsX11)
         fb_scale_x = fb_scale_y = 1.0f;
 #endif
     if (out_size != nullptr)
@@ -1200,7 +1260,15 @@ void ImGui_ImplGlfw_NewFrame()
 
     // Setup main viewport size (every frame to accommodate for window resizing)
     ImGui_ImplGlfw_GetWindowSizeAndFramebufferScale(bd->Window, &io.DisplaySize, &io.DisplayFramebufferScale);
-    ImGui_ImplGlfw_UpdateMonitors();
+
+    // Update monitors
+    // - Windows: keep polling every frame to handle changes of work area when resizing task-bar (#8415).
+    // - Elsewhere: only on monitor callback, as querying the work area is costly e.g. on macOS (#9646). Same as SDL backends (#8558).
+#ifdef _WIN32
+    bd->WantUpdateMonitors = true;
+#endif
+    if (bd->WantUpdateMonitors)
+        ImGui_ImplGlfw_UpdateMonitors();
 
     // Setup time step
     // (Accept glfwGetTime() not returning a monotonically increasing value. Seems to happens on disconnecting peripherals and probably on VMs and Emscripten, see #6491, #6189, #6114, #3644)
@@ -1209,6 +1277,9 @@ void ImGui_ImplGlfw_NewFrame()
         current_time = bd->Time + 0.00001;
     io.DeltaTime = bd->Time > 0.0 ? (float)(current_time - bd->Time) : (float)(1.0f / 60.0f);
     bd->Time = current_time;
+#if GLFW_HAS_LOCK_KEY_MODS
+    bd->IsLockKeyMods = glfwGetInputMode(bd->Window, GLFW_LOCK_KEY_MODS) != 0;
+#endif
 
     bd->MouseIgnoreButtonUp = false;
     ImGui_ImplGlfw_UpdateMouseData();
@@ -1284,23 +1355,38 @@ void ImGui_ImplGlfw_InstallEmscriptenCallbacks(GLFWwindow* window, const char* c
 //--------------------------------------------------------------------------------------------------------
 // MULTI-VIEWPORT / PLATFORM INTERFACE SUPPORT
 // This is an _advanced_ and _optional_ feature, allowing the backend to create and handle multiple viewports simultaneously.
-// If you are new to dear imgui or creating a new binding for dear imgui, it is recommended that you completely ignore this section first..
+// If you are new to Dear ImGui or creating a new binding for Dear ImGui, it is recommended that you completely ignore this section at first.
 //--------------------------------------------------------------------------------------------------------
 
 // Helper structure we store in the void* PlatformUserData field of each ImGuiViewport to easily retrieve our backend data.
 struct ImGui_ImplGlfw_ViewportData
 {
-    GLFWwindow* Window;             // Stored in ImGuiViewport::PlatformHandle
+    GLFWwindow* Window;                     // Stored in ImGuiViewport::PlatformHandle
+    GLFWwindow* ParentWindow;               // X11 only
     bool        WindowOwned;
     int         IgnoreWindowPosEventFrame;
-    int         IgnoreWindowSizeEventFrame;
+    int         IgnoreWindowSizeEventFrame; // FIXME: Reevaluate need for them in light of #9529
+    int         LastMousePassthrough;       // Last value given to GLFW_MOUSE_PASSTHROUGH, -1 = never set
 #ifdef _WIN32
     WNDPROC     PrevWndProc;
 #endif
 
-    ImGui_ImplGlfw_ViewportData()  { memset((void*)this, 0, sizeof(*this)); IgnoreWindowSizeEventFrame = IgnoreWindowPosEventFrame = -1; }
+    ImGui_ImplGlfw_ViewportData()  { memset((void*)this, 0, sizeof(*this)); IgnoreWindowSizeEventFrame = IgnoreWindowPosEventFrame = LastMousePassthrough = -1; }
     ~ImGui_ImplGlfw_ViewportData() { IM_ASSERT(Window == nullptr); }
 };
+
+// Only call glfwSetWindowAttrib() when the value changes: e.g. on macOS setting it is costly even when the value doesn't change (#9646)
+static void ImGui_ImplGlfw_SetWindowMousePassthrough(ImGuiViewport* viewport, bool enabled)
+{
+    ImGui_ImplGlfw_ViewportData* vd = (ImGui_ImplGlfw_ViewportData*)viewport->PlatformUserData;
+    if (vd != nullptr && vd->LastMousePassthrough == (int)enabled)
+        return;
+#if GLFW_HAS_MOUSE_PASSTHROUGH
+    glfwSetWindowAttrib((GLFWwindow*)viewport->PlatformHandle, GLFW_MOUSE_PASSTHROUGH, enabled);
+#endif
+    if (vd != nullptr)
+        vd->LastMousePassthrough = (int)enabled;
+}
 
 static void ImGui_ImplGlfw_WindowCloseCallback(GLFWwindow* window)
 {
@@ -1309,7 +1395,7 @@ static void ImGui_ImplGlfw_WindowCloseCallback(GLFWwindow* window)
 }
 
 // GLFW may dispatch window pos/size events after calling glfwSetWindowPos()/glfwSetWindowSize().
-// However: depending on the platform the callback may be invoked at different time:
+// However: depending on the platform the callback may be invoked at different times:
 // - on Windows it appears to be called within the glfwSetWindowPos()/glfwSetWindowSize() call
 // - on Linux it is queued and invoked during glfwPollEvents()
 // Because the event doesn't always fire on glfwSetWindowXXX() we use a frame counter tag to only
@@ -1349,7 +1435,7 @@ static void ImGui_ImplGlfw_WindowSizeCallback(GLFWwindow* window, int, int)
 static void ImGui_ImplGlfw_SetWindowFloating(ImGui_ImplGlfw_Data* bd, GLFWwindow* window)
 {
 #ifdef GLFW_EXPOSE_NATIVE_X11
-    if (glfwGetPlatform() == GLFW_PLATFORM_X11)
+    if (bd->IsX11)
     {
         Display* display = glfwGetX11Display();
         Window xwindow = glfwGetX11Window(window);
@@ -1368,6 +1454,24 @@ static void ImGui_ImplGlfw_SetWindowFloating(ImGui_ImplGlfw_Data* bd, GLFWwindow
 }
 #endif // IMGUI_GLFW_HAS_SETWINDOWFLOATING
 
+// GLFW doesn't provide a way to set the parent of a window. Window managers keep a window above the one it is "transient for".
+static void ImGui_ImplGlfw_SetWindowParent(ImGui_ImplGlfw_Data* bd, ImGui_ImplGlfw_ViewportData* vd, GLFWwindow* parent_window)
+{
+    IM_UNUSED(bd);
+#if GLFW_HAS_X11
+    if (bd->X11Module != nullptr)
+    {
+        Display* display = glfwGetX11Display();
+        if (parent_window != nullptr)
+            bd->XSetTransientForHint(display, glfwGetX11Window(vd->Window), glfwGetX11Window(parent_window));
+        else
+            bd->XDeleteProperty(display, glfwGetX11Window(vd->Window), XA_WM_TRANSIENT_FOR);
+        bd->XFlush(display);
+    }
+#endif
+    vd->ParentWindow = parent_window;
+}
+
 static void ImGui_ImplGlfw_CreateWindow(ImGuiViewport* viewport)
 {
     ImGui_ImplGlfw_Data* bd = ImGui_ImplGlfw_GetBackendData();
@@ -1379,7 +1483,7 @@ static void ImGui_ImplGlfw_CreateWindow(ImGuiViewport* viewport)
     bd->MouseIgnoreButtonUpWaitForFocusLoss = true;
 #endif
 
-    // GLFW 3.2 unfortunately always set focus on glfwCreateWindow() if GLFW_VISIBLE is set, regardless of GLFW_FOCUSED
+    // GLFW 3.2 unfortunately always sets focus on glfwCreateWindow() if GLFW_VISIBLE is set, regardless of GLFW_FOCUSED
     // With GLFW 3.3, the hint GLFW_FOCUS_ON_SHOW fixes this problem
     glfwWindowHint(GLFW_VISIBLE, false);
     glfwWindowHint(GLFW_FOCUSED, false);
@@ -1398,6 +1502,8 @@ static void ImGui_ImplGlfw_CreateWindow(ImGuiViewport* viewport)
 #ifdef IMGUI_GLFW_HAS_SETWINDOWFLOATING
     ImGui_ImplGlfw_SetWindowFloating(bd, vd->Window);
 #endif
+    if (GLFWwindow* parent_window = (viewport->ParentViewport ? (GLFWwindow*)viewport->ParentViewport->PlatformHandle : nullptr))
+        ImGui_ImplGlfw_SetWindowParent(bd, vd, parent_window);
 #ifdef _WIN32
     viewport->PlatformHandleRaw = glfwGetWin32Window(vd->Window);
     ::SetPropA((HWND)viewport->PlatformHandleRaw, "IMGUI_BACKEND_DATA", bd);
@@ -1422,6 +1528,7 @@ static void ImGui_ImplGlfw_CreateWindow(ImGuiViewport* viewport)
         glfwMakeContextCurrent(vd->Window);
         glfwSwapInterval(0);
     }
+    bd->LastMouseCursor = nullptr; // Invalidate so that cursor is set again
 }
 
 static void ImGui_ImplGlfw_DestroyWindow(ImGuiViewport* viewport)
@@ -1437,7 +1544,7 @@ static void ImGui_ImplGlfw_DestroyWindow(ImGuiViewport* viewport)
 #endif
 
             // Release any keys that were pressed in the window being destroyed and are still held down,
-            // because we will not receive any release events after window is destroyed.
+            // because we will not receive any release events after the window is destroyed.
             for (int i = 0; i < IM_COUNTOF(bd->KeyOwnerWindows); i++)
                 if (bd->KeyOwnerWindows[i] == vd->Window)
                     ImGui_ImplGlfw_KeyCallback(vd->Window, i, 0, GLFW_RELEASE, 0); // Later params are only used for main viewport, on which this function is never called.
@@ -1472,10 +1579,10 @@ static void ImGui_ImplGlfw_ShowWindow(ImGuiViewport* viewport)
     ::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)ImGui_ImplGlfw_WndProc);
 
 #if !GLFW_HAS_FOCUS_ON_SHOW
-    // GLFW hack: GLFW 3.2 has a bug where glfwShowWindow() also activates/focus the window.
-    // The fix was pushed to GLFW repository on 2018/01/09 and should be included in GLFW 3.3 via a GLFW_FOCUS_ON_SHOW window attribute.
+    // GLFW hack: GLFW 3.2 has a bug where glfwShowWindow() also activates/focuses the window.
+    // The fix was pushed to the GLFW repository on 2018/01/09 and should be included in GLFW 3.3 via a GLFW_FOCUS_ON_SHOW window attribute.
     // See https://github.com/glfw/glfw/issues/1189
-    // FIXME-VIEWPORT: Implement same work-around for Linux/OSX in the meanwhile.
+    // FIXME-VIEWPORT: Implement the same work-around for Linux/OSX in the meantime.
     if (viewport->Flags & ImGuiViewportFlags_NoFocusOnAppearing)
     {
         ::ShowWindow(hwnd, SW_SHOWNA);
@@ -1515,7 +1622,7 @@ static void ImGui_ImplGlfw_SetWindowSize(ImGuiViewport* viewport, ImVec2 size)
     ImGui_ImplGlfw_ViewportData* vd = (ImGui_ImplGlfw_ViewportData*)viewport->PlatformUserData;
 #if defined(__APPLE__) && !GLFW_HAS_OSX_WINDOW_POS_FIX
     // Native OS windows are positioned from the bottom-left corner on macOS, whereas on other platforms they are
-    // positioned from the upper-left corner. GLFW makes an effort to convert macOS style coordinates, however it
+    // positioned from the upper-left corner. GLFW makes an effort to convert macOS-style coordinates; however, it
     // doesn't handle it when changing size. We are manually moving the window in order for changes of size to be based
     // on the upper-left corner.
     int x, y, width, height;
@@ -1547,7 +1654,7 @@ static void ImGui_ImplGlfw_SetWindowFocus(ImGuiViewport* viewport)
     ImGui_ImplGlfw_ViewportData* vd = (ImGui_ImplGlfw_ViewportData*)viewport->PlatformUserData;
     glfwFocusWindow(vd->Window);
 #else
-    // FIXME: What are the effect of not having this function? At the moment imgui doesn't actually call SetWindowFocus - we set that up ahead, will answer that question later.
+    // FIXME: What are the effects of not having this function? At the moment imgui doesn't actually call SetWindowFocus - we set that up ahead, will answer that question later.
     (void)viewport;
 #endif
 }
@@ -1571,6 +1678,26 @@ static void ImGui_ImplGlfw_SetWindowAlpha(ImGuiViewport* viewport, float alpha)
     glfwSetWindowOpacity(vd->Window, alpha);
 }
 #endif
+
+static void ImGui_ImplGlfw_UpdateWindow(ImGuiViewport* viewport)
+{
+    // Update parent if it changed _after_ creation.
+    // This is for advanced apps that are manipulating ParentViewportID manually.
+    ImGui_ImplGlfw_Data* bd = ImGui_ImplGlfw_GetBackendData();
+    if (ImGui_ImplGlfw_ViewportData* vd = (ImGui_ImplGlfw_ViewportData*)viewport->PlatformUserData)
+    {
+        GLFWwindow* parent_window = (viewport->ParentViewport ? (GLFWwindow*)viewport->ParentViewport->PlatformHandle : nullptr);
+        if (vd->WindowOwned && parent_window != vd->ParentWindow)
+            ImGui_ImplGlfw_SetWindowParent(bd, vd, parent_window);
+    }
+
+    // Update input mode
+#if GLFW_HAS_LOCK_KEY_MODS
+    if (GLFWwindow* window = (GLFWwindow*)viewport->PlatformHandle)
+        if (window != bd->Window && (bool)glfwGetInputMode(window, GLFW_LOCK_KEY_MODS) != bd->IsLockKeyMods)
+            glfwSetInputMode(window, GLFW_LOCK_KEY_MODS, bd->IsLockKeyMods ? 1 : 0);
+#endif
+}
 
 static void ImGui_ImplGlfw_RenderWindow(ImGuiViewport* viewport, void*)
 {
@@ -1638,6 +1765,7 @@ static void ImGui_ImplGlfw_InitMultiViewportSupport()
     platform_io.Platform_GetWindowFocus = ImGui_ImplGlfw_GetWindowFocus;
     platform_io.Platform_GetWindowMinimized = ImGui_ImplGlfw_GetWindowMinimized;
     platform_io.Platform_SetWindowTitle = ImGui_ImplGlfw_SetWindowTitle;
+    platform_io.Platform_UpdateWindow = ImGui_ImplGlfw_UpdateWindow;
     platform_io.Platform_RenderWindow = ImGui_ImplGlfw_RenderWindow;
     platform_io.Platform_SwapBuffers = ImGui_ImplGlfw_SwapBuffers;
 #if GLFW_HAS_WINDOW_ALPHA
@@ -1648,7 +1776,7 @@ static void ImGui_ImplGlfw_InitMultiViewportSupport()
 #endif
 
     // Register main window handle (which is owned by the main application, not by us)
-    // This is mostly for simplicity and consistency, so that our code (e.g. mouse handling etc.) can use same logic for main and secondary viewports.
+    // This is mostly for simplicity and consistency, so that our code (e.g. mouse handling etc.) can use the same logic for main and secondary viewports.
     ImGuiViewport* main_viewport = ImGui::GetMainViewport();
     ImGui_ImplGlfw_ViewportData* vd = IM_NEW(ImGui_ImplGlfw_ViewportData)();
     vd->Window = bd->Window;
@@ -1688,7 +1816,7 @@ static LRESULT CALLBACK ImGui_ImplGlfw_WndProc(HWND hWnd, UINT msg, WPARAM wPara
 
     switch (msg)
     {
-        // GLFW doesn't allow to distinguish Mouse vs TouchScreen vs Pen.
+        // GLFW doesn't allow us to distinguish Mouse vs TouchScreen vs Pen.
         // Add support for Win32 (based on imgui_impl_win32), because we rely on _TouchScreen info to trickle inputs differently.
     case WM_MOUSEMOVE: case WM_NCMOUSEMOVE:
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP:
@@ -1699,12 +1827,12 @@ static LRESULT CALLBACK ImGui_ImplGlfw_WndProc(HWND hWnd, UINT msg, WPARAM wPara
         break;
 
         // We have submitted https://github.com/glfw/glfw/pull/1568 to allow GLFW to support "transparent inputs".
-        // In the meanwhile we implement custom per-platform workarounds here (FIXME-VIEWPORT: Implement same work-around for Linux/OSX!)
+        // In the meantime we implement custom per-platform workarounds here (FIXME-VIEWPORT: Implement same work-around for Linux/OSX!)
 #if !GLFW_HAS_MOUSE_PASSTHROUGH && GLFW_HAS_WINDOW_HOVERED
     case WM_NCHITTEST:
     {
-        // Let mouse pass-through the window. This will allow the backend to call io.AddMouseViewportEvent() properly (which is OPTIONAL).
-        // The ImGuiViewportFlags_NoInputs flag is set while dragging a viewport, as want to detect the window behind the one we are dragging.
+        // Let the mouse pass through the window. This will allow the backend to call io.AddMouseViewportEvent() properly (which is OPTIONAL).
+        // The ImGuiViewportFlags_NoInputs flag is set while dragging a viewport, as we want to detect the window behind the one we are dragging.
         // If you cannot easily access those viewport flags from your windowing/event code: you may manually synchronize its state e.g. in
         // your main loop after calling UpdatePlatformWindows(). Iterate all viewports/platform windows and pass the flag to your windowing system.
         if (viewport && (viewport->Flags & ImGuiViewportFlags_NoInputs))

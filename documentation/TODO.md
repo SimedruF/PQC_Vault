@@ -112,7 +112,7 @@ Detaliile și comenzile sunt în `SECURITY_TESTING.md`.
 ## Curățenie și optimizări ulterioare
 
 - [x] Arhivarea surselor necompilate `PasswordManager_old.cpp` și `PasswordManagerSecure.cpp` în `documentation/legacy/`, după confirmarea că nu au referințe și nu sunt necesare build-ului.
-- [ ] Actualizarea documentației vechi care încă descrie Kyber, AES-CTR sau HMAC pentru arhive, deși implementarea curentă folosește ML-KEM și AES-GCM.
+- [x] Actualizarea documentației vechi care încă descrie Kyber, AES-CTR sau HMAC pentru arhive, deși implementarea curentă folosește ML-KEM și AES-GCM.
 - [ ] Repararea linkurilor din `documentation/INDEX.md` care indică documente inexistente.
 - [ ] Înlocuirea mesajelor foarte detaliate de diagnostic cu logging configurabil, fără informații sensibile.
 - [ ] Implementarea opțională a drag-and-drop-ului marcat TODO în `ArchiveWindow.cpp`.

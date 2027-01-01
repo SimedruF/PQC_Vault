@@ -27,7 +27,6 @@ Settings& Settings::Instance() {
 void Settings::ResetToDefaults() {
     enableNotifications = true;
     enableAutoBackup = false;
-    securityLevel = 2;  // High security by default
     backupRetentionDays = 30;
     enableLogging = true;
     theme = "Dark";
@@ -114,14 +113,8 @@ bool Settings::ParseSettingsLine(const std::string& line) {
     } else if (key == "enableAutoBackup") {
         enableAutoBackup = (value == "true" || value == "1");
     } else if (key == "securityLevel") {
-        try {
-            securityLevel = std::stoi(value);
-            if (securityLevel < 1 || securityLevel > 3) {
-                securityLevel = 2; // Default to High
-            }
-        } catch (const std::exception&) {
-            securityLevel = 2;
-        }
+        // Obsolete key: it never affected the cryptography. Accepted so that
+        // existing files load cleanly; it is dropped at the next save.
     } else if (key == "backupRetentionDays") {
         try {
             backupRetentionDays = std::stoi(value);
@@ -155,7 +148,6 @@ bool Settings::SaveSettings() {
     contents << "# Boolean values: true/false or 1/0\n\n";
     contents << "enableNotifications=" << (enableNotifications ? "true" : "false") << "\n";
     contents << "enableAutoBackup=" << (enableAutoBackup ? "true" : "false") << "\n";
-    contents << "securityLevel=" << securityLevel << "\n";
     contents << "backupRetentionDays=" << backupRetentionDays << "\n";
     contents << "enableLogging=" << (enableLogging ? "true" : "false") << "\n";
     contents << "theme=" << theme << "\n";
@@ -258,9 +250,9 @@ void Settings::ApplyTheme() const {
         // Tab colors
         colors[ImGuiCol_Tab] = ImVec4(0.89f, 0.91f, 0.94f, 1.0f);
         colors[ImGuiCol_TabHovered] = ImVec4(0.05f, 0.46f, 0.43f, 0.25f);
-        colors[ImGuiCol_TabActive] = ImVec4(0.05f, 0.46f, 0.43f, 0.18f);
-        colors[ImGuiCol_TabUnfocused] = ImVec4(0.8f, 0.8f, 0.8f, 1.0f);
-        colors[ImGuiCol_TabUnfocusedActive] = ImVec4(0.85f, 0.85f, 0.85f, 1.0f);
+        colors[ImGuiCol_TabSelected] = ImVec4(0.05f, 0.46f, 0.43f, 0.18f);
+        colors[ImGuiCol_TabDimmed] = ImVec4(0.8f, 0.8f, 0.8f, 1.0f);
+        colors[ImGuiCol_TabDimmedSelected] = ImVec4(0.85f, 0.85f, 0.85f, 1.0f);
         
     } else {
         // Dark theme customizations
@@ -312,9 +304,9 @@ void Settings::ApplyTheme() const {
         // Tab colors
         colors[ImGuiCol_Tab] = ImVec4(0.10f, 0.14f, 0.22f, 1.0f);
         colors[ImGuiCol_TabHovered] = ImVec4(0.08f, 0.72f, 0.65f, 0.25f);
-        colors[ImGuiCol_TabActive] = ImVec4(0.08f, 0.72f, 0.65f, 0.18f);
-        colors[ImGuiCol_TabUnfocused] = ImVec4(0.15f, 0.15f, 0.15f, 1.0f);
-        colors[ImGuiCol_TabUnfocusedActive] = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
+        colors[ImGuiCol_TabSelected] = ImVec4(0.08f, 0.72f, 0.65f, 0.18f);
+        colors[ImGuiCol_TabDimmed] = ImVec4(0.15f, 0.15f, 0.15f, 1.0f);
+        colors[ImGuiCol_TabDimmedSelected] = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
     }
     
     // Note: For button text to always be black, we will need to use 

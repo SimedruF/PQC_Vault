@@ -8,7 +8,23 @@ on:
 permissions:
   contents: read
 
+env:
+  LIBOQS_VERSION: "0.17.0"
+  LIBOQS_COMMIT: 53cad902c0e2b9104de2497c0cf2c86d1f6a2b83
+
 jobs:
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the scanner rules
+        run: python3 git_setup/secret_scan.py --self-test
+      - name: Scan files and history
+        run: python3 git_setup/secret_scan.py --git --history
+
   linux-sanitizers:
     name: Linux ${{ matrix.build_type }} ASan+UBSan
     runs-on: ubuntu-24.04
@@ -18,11 +34,14 @@ jobs:
         build_type: [Debug, Release]
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build libssl-dev libglfw3-dev libgl1-mesa-dev
-      - name: Build bundled liboqs
+      - name: Fetch pinned liboqs
+        shell: bash
+        run: |
+          git clone --branch "$LIBOQS_VERSION" --depth 1 https://github.com/open-quantum-safe/liboqs.git liboqs
+          test "$(git -C liboqs rev-parse HEAD)" = "$LIBOQS_COMMIT"
+      - name: Build pinned liboqs
         run: |
           cmake -S liboqs -B liboqs/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -49,11 +68,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y clang ninja-build libssl-dev libglfw3-dev libgl1-mesa-dev
-      - name: Build bundled liboqs
+      - name: Fetch pinned liboqs
+        shell: bash
+        run: |
+          git clone --branch "$LIBOQS_VERSION" --depth 1 https://github.com/open-quantum-safe/liboqs.git liboqs
+          test "$(git -C liboqs rev-parse HEAD)" = "$LIBOQS_COMMIT"
+      - name: Build pinned liboqs
         run: |
           CC=clang CXX=clang++ cmake -S liboqs -B liboqs/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -78,12 +100,15 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - name: Install vcpkg dependencies
         shell: pwsh
         run: vcpkg install openssl:x64-windows-static glfw3:x64-windows-static
-      - name: Build and install bundled liboqs
+      - name: Fetch pinned liboqs
+        shell: bash
+        run: |
+          git clone --branch "$LIBOQS_VERSION" --depth 1 https://github.com/open-quantum-safe/liboqs.git liboqs
+          test "$(git -C liboqs rev-parse HEAD)" = "$LIBOQS_COMMIT"
+      - name: Build and install pinned liboqs
         shell: pwsh
         run: |
           cmake -S liboqs -B liboqs/build-windows -G Ninja `
@@ -110,12 +135,13 @@ jobs:
   security-gate:
     name: Security gate
     if: always()
-    needs: [linux-sanitizers, fuzz-smoke, windows-build-and-atomic-write]
+    needs: [secret-scan, linux-sanitizers, fuzz-smoke, windows-build-and-atomic-write]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every security job
         env:
+          SECRET_RESULT: ${{ needs.secret-scan.result }}
           LINUX_RESULT: ${{ needs.linux-sanitizers.result }}
           FUZZ_RESULT: ${{ needs.fuzz-smoke.result }}
           WINDOWS_RESULT: ${{ needs.windows-build-and-atomic-write.result }}
-        run: test "$LINUX_RESULT" = success && test "$FUZZ_RESULT" = success && test "$WINDOWS_RESULT" = success
+        run: test "$SECRET_RESULT" = success && test "$LINUX_RESULT" = success && test "$FUZZ_RESULT" = success && test "$WINDOWS_RESULT" = success
