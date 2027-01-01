@@ -74,6 +74,15 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
+    // The desktop finds the icon through this name (StartupWMClass in the shortcut).
+#ifdef GLFW_X11_CLASS_NAME
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, "PQCWallet");
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "PQCWallet");
+#endif
+#ifdef GLFW_WAYLAND_APP_ID
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "PQCWallet");
+#endif
+
     // Create window with graphics context
     GLFWwindow* window = glfwCreateWindow(800, 600, "PQC Wallet - Post-Quantum Cryptography Wallet", nullptr, nullptr);
     if (window == nullptr) {

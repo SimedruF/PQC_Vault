@@ -10,27 +10,16 @@ This directory contains assets for the PQC Wallet application.
 - **Recommended size**: 128x128 pixels or higher
 - **Format**: PNG with transparency support
 
-### How to add a custom icon:
+### Changing the icon
 
-#### Option 1: Use the automatic icon generator (recommended)
+The icon is a 3D render of a steel safe, described in `render_icon.py`. After editing it:
+
 ```bash
-# Generate a custom PQC-themed icon using ImageMagick
-./generate_icon.sh
+./generate_icon.sh    # needs Blender and ImageMagick, about one minute
 ```
 
-#### Option 2: Use the simple SVG icon creator
-```bash
-# Create a simple SVG icon (works without ImageMagick)
-./create_simple_icon.sh
-```
-
-#### Option 3: Manual icon creation
-1. Create or find a suitable icon (PNG format recommended)
-2. Resize it to 128x128 pixels (or higher, keeping square aspect ratio)
-3. Save it as `pqcwallet-icon.png` in this directory
-4. Run the desktop shortcut script again:
-   - Linux: `./create_desktop_shortcut.sh`
-   - Windows: `create_desktop_shortcut_windows.bat`
+Sizes 16 and 32 use a simpler front view, so the wheel stays readable. To use another
+picture, replace the `pqcwallet-icon*` files and keep their sizes.
 
 ## Other Assets
 

@@ -246,19 +246,12 @@ This creates a desktop shortcut with proper Windows integration.
 
 ### Generating Custom Icon
 
-#### Automatic Icon Generation (recommended)
 ```bash
-# Generate a professional PQC-themed icon
+# Render the safe icon from assets/render_icon.py (needs Blender and ImageMagick)
 ./generate_icon.sh
 ```
 
-#### Simple Icon Creation (fallback)
-```bash
-# Create a simple SVG-based icon (no ImageMagick required)
-./create_simple_icon.sh
-```
-
-Both scripts create multiple icon sizes and formats for optimal cross-platform compatibility.
+The repository already contains all sizes; this is needed only after changing the design.
 
 ### Font Setup (Optional)
 For additional fonts, download popular font packages:
