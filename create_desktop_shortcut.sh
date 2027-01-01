@@ -40,6 +40,7 @@ Type=Application
 Name=PQC Wallet
 Comment=Post-Quantum Cryptography Wallet - Secure wallet with quantum-safe encryption
 Exec=$EXECUTABLE_PATH
+Path=$PROJECT_ROOT
 Icon=$PROJECT_ROOT/assets/pqcwallet-icon.png
 Terminal=false
 StartupNotify=true
