@@ -45,6 +45,18 @@ used for archives and databases.
 - Linux and Windows build coverage;
 - security tests, ASan/UBSan presets, and a bounded libFuzzer target.
 
+## Screenshots
+
+All names, addresses and files below are synthetic.
+
+| Encrypted archives | Files in an archive |
+|---|---|
+| ![List of encrypted archives](documentation/images/archives.png) | ![Files in an archive, with preview, extract and remove](documentation/images/archive-files.png) |
+| **Password vault** | **Password generator** |
+| ![Password vault with a selected login](documentation/images/password-vault.png) | ![New login with a generated password](documentation/images/password-generator.png) |
+| **Approving a browser** | **Filling a login** |
+| ![Request to connect a browser, with a code to compare](documentation/images/browser-approval.png) | ![Extension listing the account saved for the current site](documentation/images/browser-fill.png) |
+
 ## Dependencies
 
 Required:
