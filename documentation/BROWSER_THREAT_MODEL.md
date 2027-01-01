@@ -1,0 +1,43 @@
+# Extensia de browser: model de amenințare
+
+Redactat la 1 ianuarie 2027, înainte de implementare. Protocolul este descris în
+[BROWSER_PROTOCOL.md](BROWSER_PROTOCOL.md).
+
+## Ce protejăm
+
+1. Parola master și fișierele seifului: nu ajung niciodată în browser.
+2. Parolele site-urilor: ajung numai pe site-ul potrivit, la cererea utilizatorului.
+3. Lista conturilor: browserul află numai conturile paginii curente.
+
+## Amenințări
+
+| Amenințare | Măsură | Risc rămas |
+|---|---|---|
+| Site fals sau adresă asemănătoare | HTTPS; potrivire exactă de schemă, gazdă și port, verificată în PQCWallet | Utilizatorul poate accepta manual o adresă greșită |
+| Script ostil în pagina reală | Completare numai la acțiunea utilizatorului, un singur cont | Scriptul poate citi parola după completare |
+| Iframe de pe alt site | Fără completare în iframe-uri cu altă origine | Unele login-uri legitime din iframe nu vor merge |
+| Clickjacking, câmpuri ascunse | Alegerea contului în popup-ul extensiei; câmpurile invizibile sunt ignorate | Detectarea vizibilității nu este perfectă |
+| Redirecționare în timpul completării | Adresa este reverificată înainte de completare | Interval foarte scurt între verificare și completare |
+| Altă extensie | Manifestul acceptă numai identificatorul extensiei PQCWallet | O extensie cu acces la pagină poate citi câmpurile completate |
+| Pagină care trimite mesaje extensiei | Adresa vine de la browser, nu din pagină; fără mesaje externe | Defecte în extensie sau în browser |
+| Alt utilizator al calculatorului | Director 0700, socket 0600, `SO_PEERCRED` | Administratorul are oricum acces |
+| Program ostil al aceluiași utilizator | Aprobare, jeton, limitarea cererilor, blocare automată | **Neacoperit:** poate citi jetonul din profilul browserului sau memoria aplicației |
+| Calculator nesupravegheat | Blocare automată și ștergerea secretelor | Intervalul până la blocare |
+| Mesaje malformate sau prea mari | Parser strict, limite, timp maxim, fuzzing | Defecte necunoscute |
+| Actualizare ostilă a extensiei | Cod inclus local, fără resurse externe, permisiuni minime | Compromiterea contului de publicare |
+
+## Criptografie
+
+Canalul rămâne pe același calculator și este protejat de permisiunile sistemului
+de operare. Nu există trafic de rețea de capturat, deci nu se aplică scenariul
+„harvest now, decrypt later” și nu este necesar un schimb de chei. Un strat
+suplimentar de criptare nu ar opri un program al aceluiași utilizator.
+
+Jetonul de asociere are 256 de biți aleatorii. Seiful păstrează numai SHA-256 al
+lui, ceea ce este suficient pentru o valoare aleatorie, nu și pentru o parolă.
+
+## Concluzie
+
+Extensia reduce riscul de phishing și de reutilizare a parolelor, dar mărește
+suprafața de atac. Până la un audit independent, numai pentru conturi cu
+importanță mică.

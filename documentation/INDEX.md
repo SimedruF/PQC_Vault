@@ -32,8 +32,11 @@ This folder contains all documentation for the PQCWallet project, organized by c
 - **[CUSTOM_ICON_COMPLETE.md](CUSTOM_ICON_COMPLETE.md)** - Custom icon integration
 
 ### File Management
-- **[BACKUP_RESTORE.md](BACKUP_RESTORE.md)** - Formatul PQCBKP02 și fluxul sigur de backup/restore
-- **[DATABASE_CONTENT_V3.md](DATABASE_CONTENT_V3.md)** - Conținutul bazei de credențiale, parolele recuperabile și migrarea
+- **[BACKUP_RESTORE.md](BACKUP_RESTORE.md)** - Formatul PQCBKP03 și fluxul sigur de backup/restore
+- **[DATABASE_CONTENT_V4.md](DATABASE_CONTENT_V4.md)** - Conținutul curent al bazei de credențiale: intrări, adrese și migrare
+- **[DATABASE_CONTENT_V3.md](DATABASE_CONTENT_V3.md)** - Conținutul anterior, citit pentru migrare; parolele recuperabile
+- **[BROWSER_PROTOCOL.md](BROWSER_PROTOCOL.md)** - Protocolul propus pentru extensia de browser și compatibilitatea testată
+- **[BROWSER_THREAT_MODEL.md](BROWSER_THREAT_MODEL.md)** - Modelul de amenințare al extensiei de browser
 - **[PATH_VALIDATION.md](PATH_VALIDATION.md)** - Validarea centralizată și izolarea canonică a căilor
 - **[IMGUI_FILE_DIALOG_GUIDE.md](IMGUI_FILE_DIALOG_GUIDE.md)** - File dialog implementation
 - **[IMGUI_FILE_DIALOG_INTEGRATION_SUMMARY.md](IMGUI_FILE_DIALOG_INTEGRATION_SUMMARY.md)** - Integration details

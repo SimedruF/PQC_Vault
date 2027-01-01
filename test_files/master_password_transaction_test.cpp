@@ -71,15 +71,12 @@ int main() {
 
         EncryptedDatabase database("users/alice_database.pqc", oldPassword);
         success &= Expect(database.initialize(), "create database fixture");
-        EncryptedDatabase::UserRecord record;
-        record.username = "credential";
-        record.email = "alice@example.test";
-        record.website = "https://example.test";
-        record.encrypted_password = "verifier";
-        record.salt = "salt";
-        record.created_at = "1";
-        record.last_login = "2";
-        success &= Expect(database.addUser(record), "populate database fixture");
+        EncryptedDatabase::Entry record;
+        record.title = "credential";
+        record.username = "alice";
+        record.origins = {"https://example.test"};
+        record.password = "site password";
+        success &= Expect(database.addEntry(record), "populate database fixture");
 
         const fs::path payloadPath = testRoot / "payload.bin";
         {
@@ -136,9 +133,9 @@ int main() {
         success &= Expect(RejectsAll(oldPassword),
                           "old password is rejected everywhere after commit");
 
-        EncryptedDatabase::UserRecord loadedRecord;
-        success &= Expect(database.getUser("credential", loadedRecord) &&
-                          loadedRecord.email == record.email,
+        EncryptedDatabase::Entry loadedRecord;
+        success &= Expect(database.getEntry(record.id, loadedRecord) &&
+                          loadedRecord.password == record.password,
                           "live database owner retains its data after transactional rekey");
         success &= Expect(!fs::exists(".pqcwallet_transactions"),
                           "successful commit removes its journal");

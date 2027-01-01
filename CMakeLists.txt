@@ -102,6 +102,15 @@ set(IMGUI_FILE_DIALOG_SOURCES
     ${IMGUI_FILE_DIALOG_DIR}/ImGuiFileDialog.cpp
 )
 
+# Website address parsing. ada needs C++20; its API stays inside WebOrigin.cpp.
+add_library(weborigin STATIC src/WebOrigin.cpp third_party/ada/ada.cpp)
+set_target_properties(weborigin PROPERTIES CXX_STANDARD 20)
+target_include_directories(weborigin PUBLIC src)
+target_include_directories(weborigin SYSTEM PRIVATE third_party/ada)
+if(WIN32)
+    target_compile_options(weborigin PRIVATE /W3 /utf-8)
+endif()
+
 # Source files
 set(SOURCES
     src/main.cpp
@@ -139,6 +148,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 # Link libraries
 target_link_libraries(${PROJECT_NAME} 
+    weborigin
     OpenGL::GL
     glfw
     ${OQS_LIBRARIES}
@@ -221,7 +231,7 @@ if(BUILD_TESTING)
     )
 
     target_include_directories(encrypted_database_security_test PRIVATE src)
-    target_link_libraries(encrypted_database_security_test PRIVATE OpenSSL::Crypto)
+    target_link_libraries(encrypted_database_security_test PRIVATE weborigin OpenSSL::Crypto)
 
     if(UNIX)
         target_compile_options(encrypted_database_security_test PRIVATE -Wall -Wextra)
@@ -243,7 +253,7 @@ if(BUILD_TESTING)
     )
 
     target_include_directories(password_manager_gcm_test PRIVATE src ${OQS_INCLUDE_DIRS})
-    target_link_libraries(password_manager_gcm_test PRIVATE ${OQS_LIBRARIES} OpenSSL::Crypto)
+    target_link_libraries(password_manager_gcm_test PRIVATE weborigin ${OQS_LIBRARIES} OpenSSL::Crypto)
 
     if(UNIX)
         target_compile_options(password_manager_gcm_test PRIVATE -Wall -Wextra)
@@ -296,6 +306,7 @@ if(BUILD_TESTING)
 
     target_include_directories(master_password_transaction_test PRIVATE src ${OQS_INCLUDE_DIRS})
     target_link_libraries(master_password_transaction_test PRIVATE
+        weborigin
         ${OQS_LIBRARIES}
         OpenSSL::Crypto
     )
@@ -316,7 +327,7 @@ if(BUILD_TESTING)
     )
 
     target_include_directories(database_backup_security_test PRIVATE src)
-    target_link_libraries(database_backup_security_test PRIVATE OpenSSL::Crypto)
+    target_link_libraries(database_backup_security_test PRIVATE weborigin OpenSSL::Crypto)
 
     if(UNIX)
         target_compile_options(database_backup_security_test PRIVATE -Wall -Wextra)
@@ -405,8 +416,12 @@ if(PQCWALLET_BUILD_FUZZERS)
     add_executable(format_parser_fuzz
         fuzz/format_parser_fuzz.cpp
         src/FormatValidation.cpp
+        src/WebOrigin.cpp
+        third_party/ada/ada.cpp
     )
+    set_target_properties(format_parser_fuzz PROPERTIES CXX_STANDARD 20)
     target_include_directories(format_parser_fuzz PRIVATE src)
+    target_include_directories(format_parser_fuzz SYSTEM PRIVATE third_party/ada)
     target_compile_options(format_parser_fuzz PRIVATE
         -fsanitize=fuzzer,address,undefined
         -fno-omit-frame-pointer

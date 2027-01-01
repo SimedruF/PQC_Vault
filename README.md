@@ -16,8 +16,8 @@ Dear ImGui, GLFW, and OpenGL. Cryptographic operations use OpenSSL and liboqs.
   are migrated to the current ML-KEM format after a successful login.
 - Archive format version 3 uses scrypt and AES-256-GCM with authenticated,
   versioned metadata.
-- Encrypted database format version 3 and backup format version 2 use scrypt and
-  AES-256-GCM. Version 2 archives and databases are migrated after successful
+- Encrypted database format version 4 and backup format version 3 use scrypt and
+  AES-256-GCM. Older archives and databases are migrated after successful
   authentication; version 1 backups remain restorable. Older application versions
   cannot read the new formats.
 - Sensitive writes use atomic replacement and transactional file batches where

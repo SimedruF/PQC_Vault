@@ -25,10 +25,14 @@ constexpr std::array<std::uint8_t, 8> DATABASE_V2_MAGIC =
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '2'};
 constexpr std::array<std::uint8_t, 8> DATABASE_V3_MAGIC =
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '3'};
+constexpr std::array<std::uint8_t, 8> DATABASE_V4_MAGIC =
+    {'P', 'Q', 'C', 'D', 'B', '0', '0', '4'};
 constexpr std::array<std::uint8_t, 8> BACKUP_V1_MAGIC =
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '1'};
 constexpr std::array<std::uint8_t, 8> BACKUP_V2_MAGIC =
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '2'};
+constexpr std::array<std::uint8_t, 8> BACKUP_V3_MAGIC =
+    {'P', 'Q', 'C', 'B', 'K', 'P', '0', '3'};
 
 bool StartsWith(const std::uint8_t* data, std::size_t size,
                 const std::array<std::uint8_t, 8>& magic) noexcept {
@@ -234,14 +238,18 @@ bool ValidateArchiveFile(const std::uint8_t* data, std::size_t size) noexcept {
 }
 
 bool ValidateDatabaseFile(const std::uint8_t* data, std::size_t size) noexcept {
-    return ValidateAuthenticatedContainer(data, size, DATABASE_V3_MAGIC, 3,
+    return ValidateAuthenticatedContainer(data, size, DATABASE_V4_MAGIC, 4,
+                                          KdfParams::SCRYPT_CURRENT) ||
+           ValidateAuthenticatedContainer(data, size, DATABASE_V3_MAGIC, 3,
                                           KdfParams::SCRYPT_CURRENT) ||
            ValidateAuthenticatedContainer(data, size, DATABASE_V2_MAGIC, 2,
                                           KdfParams::SCRYPT_LEGACY);
 }
 
 bool ValidateBackupFile(const std::uint8_t* data, std::size_t size) noexcept {
-    return ValidateAuthenticatedContainer(data, size, BACKUP_V2_MAGIC, 2,
+    return ValidateAuthenticatedContainer(data, size, BACKUP_V3_MAGIC, 3,
+                                          KdfParams::SCRYPT_CURRENT) ||
+           ValidateAuthenticatedContainer(data, size, BACKUP_V2_MAGIC, 2,
                                           KdfParams::SCRYPT_CURRENT) ||
            ValidateAuthenticatedContainer(data, size, BACKUP_V1_MAGIC, 1,
                                           KdfParams::SCRYPT_LEGACY);

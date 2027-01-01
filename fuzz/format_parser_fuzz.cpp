@@ -1,5 +1,6 @@
 #include "FormatValidation.h"
 #include "SimpleJson.h"
+#include "WebOrigin.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -20,5 +21,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         std::abort();
     }
     (void)json.parseFromString(text);
+
+    // A normalized address must be stable, or stored entries would stop matching.
+    std::string origin;
+    std::string again;
+    if (WebOrigin::Normalize(text, origin) &&
+        (!WebOrigin::Normalize(origin, again) || again != origin)) {
+        std::abort();
+    }
     return 0;
 }

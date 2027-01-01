@@ -1,5 +1,8 @@
 # Conținutul bazei de credențiale (versiunea 3.0)
 
+> Format istoric, citit numai pentru migrare. Formatul curent este
+> [versiunea 4.0](DATABASE_CONTENT_V4.md).
+
 Implementat la 1 ianuarie 2027. Documentul descrie datele din interiorul
 containerului `PQCDB003`, după decriptare. Containerul, parametrii scrypt și
 AES-256-GCM nu s-au schimbat.

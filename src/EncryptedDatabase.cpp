@@ -3,6 +3,7 @@
 #include "FormatValidation.h"
 #include "KdfParams.h"
 #include "ScryptKdf.h"
+#include "WebOrigin.h"
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <tuple>
 #include <iomanip>
 #include <ctime>
 #include <chrono>
@@ -33,14 +35,26 @@ constexpr ContainerFormat DATABASE_V2 = {
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '2'}, 2, KdfParams::SCRYPT_LEGACY};
 constexpr ContainerFormat DATABASE_V3 = {
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '3'}, 3, KdfParams::SCRYPT_CURRENT};
+constexpr ContainerFormat DATABASE_V4 = {
+    {'P', 'Q', 'C', 'D', 'B', '0', '0', '4'}, 4, KdfParams::SCRYPT_CURRENT};
 constexpr ContainerFormat BACKUP_V1 = {
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '1'}, 1, KdfParams::SCRYPT_LEGACY};
 constexpr ContainerFormat BACKUP_V2 = {
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '2'}, 2, KdfParams::SCRYPT_CURRENT};
-// Marks authenticated payloads that use the escaped encoding. Older payloads
-// start directly with '{'.
-constexpr char DATABASE_PAYLOAD_PREFIX[] = "PQCDBJSON3\n";
-constexpr char BACKUP_PAYLOAD_PREFIX[] = "PQCBKJSON2\n";
+constexpr ContainerFormat BACKUP_V3 = {
+    {'P', 'Q', 'C', 'B', 'K', 'P', '0', '3'}, 3, KdfParams::SCRYPT_CURRENT};
+// Content prefixes. Every container version holds only its own content version, except
+// that PQCDB003 and PQCBKP02 may also hold the original unescaped text, which starts
+// directly with '{'.
+constexpr char CONTENT_V4_PREFIX[] = "PQCDBJSON4\n";
+constexpr char CONTENT_V3_PREFIX[] = "PQCDBJSON3\n";
+constexpr char BACKUP_V3_PREFIX[] = "PQCBKJSON3\n";
+constexpr char BACKUP_V2_PREFIX[] = "PQCBKJSON2\n";
+constexpr char CONTENT_VERSION[] = "4.0";
+constexpr char CONTENT_ALGORITHM[] = "scrypt/AES-256-GCM";
+constexpr char ENTRY_KEY_PREFIX[] = "entry_";
+constexpr size_t ENTRY_ID_BYTES = 16;
+constexpr size_t MAX_ORIGINS = 50;
 constexpr char LEGACY_DATABASE_HEADER[] = "PQCWALLET_DB_v1.0\n";
 constexpr size_t SALT_SIZE = KdfParams::SALT_SIZE;
 constexpr size_t NONCE_SIZE = 12;
@@ -294,28 +308,32 @@ bool DecryptAuthenticatedPayload(const ContainerFormat& format,
 bool EncryptDatabasePayload(const std::string& password,
                             const std::string& plaintext,
                             std::vector<uint8_t>& output) {
-    return EncryptAuthenticatedPayload(DATABASE_V3, password, plaintext, output);
+    return EncryptAuthenticatedPayload(DATABASE_V4, password, plaintext, output);
 }
 
 bool DecryptDatabasePayload(const std::string& password,
                             const std::vector<uint8_t>& input,
                             std::string& plaintext) {
     return FormatValidation::ValidateDatabaseFile(input.data(), input.size()) &&
-           DecryptAuthenticatedPayload(HasMagic(input, DATABASE_V2) ? DATABASE_V2 : DATABASE_V3,
+           DecryptAuthenticatedPayload(HasMagic(input, DATABASE_V2)   ? DATABASE_V2
+                                       : HasMagic(input, DATABASE_V3) ? DATABASE_V3
+                                                                      : DATABASE_V4,
                                        password, input, plaintext);
 }
 
 bool EncryptBackupPayload(const std::string& password,
                           const std::string& plaintext,
                           std::vector<uint8_t>& output) {
-    return EncryptAuthenticatedPayload(BACKUP_V2, password, plaintext, output);
+    return EncryptAuthenticatedPayload(BACKUP_V3, password, plaintext, output);
 }
 
 bool DecryptBackupPayload(const std::string& password,
                           const std::vector<uint8_t>& input,
                           std::string& plaintext) {
     return FormatValidation::ValidateBackupFile(input.data(), input.size()) &&
-           DecryptAuthenticatedPayload(HasMagic(input, BACKUP_V1) ? BACKUP_V1 : BACKUP_V2,
+           DecryptAuthenticatedPayload(HasMagic(input, BACKUP_V1)   ? BACKUP_V1
+                                       : HasMagic(input, BACKUP_V2) ? BACKUP_V2
+                                                                    : BACKUP_V3,
                                        password, input, plaintext);
 }
 
@@ -350,91 +368,229 @@ void CleanseJson(SimpleJSON& json) {
     json.data.clear();
 }
 
-bool IsUserKey(const std::string& key) {
-    return key.rfind("user_", 0) == 0 && key.size() > 5;
-}
-
 bool HasPrefix(const std::string& text, const char* prefix) {
     return text.rfind(prefix, 0) == 0;
 }
 
-bool ValidateDatabaseJson(const SimpleJSON& json) {
-    if (!json.isMember("version") || json["version"] != "3.0" ||
-        !json.isMember("created_at") || json["created_at"].empty() ||
-        !json.isMember("algorithm") || json["algorithm"] != "scrypt/AES-256-GCM") {
+bool IsHeaderKey(const std::string& key) {
+    return key == "version" || key == "created_at" || key == "algorithm";
+}
+
+bool IsEntryId(const std::string& id) {
+    return id.size() == ENTRY_ID_BYTES * 2 &&
+           id.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+std::string EntryKey(const std::string& id) {
+    return ENTRY_KEY_PREFIX + id;
+}
+
+std::string ToHex(const uint8_t* data, size_t size) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string text;
+    text.reserve(size * 2);
+    for (size_t i = 0; i < size; ++i) {
+        text += digits[data[i] >> 4U];
+        text += digits[data[i] & 0x0fU];
+    }
+    return text;
+}
+
+bool GenerateEntryId(std::string& id) {
+    std::array<uint8_t, ENTRY_ID_BYTES> bytes{};
+    if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) {
         return false;
     }
-
-    for (const auto& [key, value] : json.data) {
-        if (key == "version" || key == "created_at" || key == "algorithm") {
-            continue;
-        }
-        SimpleJSON record;
-        const bool valid = IsUserKey(key) && record.parseEscaped(value) &&
-            record["username"] == key.substr(5) && record.isMember("email") &&
-            record.isMember("website") && record.isMember("created_at") &&
-            record.isMember("last_login") &&
-            (!record["password"].empty() ||
-             (!record["encrypted_password"].empty() && !record["salt"].empty()));
-        CleanseJson(record);
-        if (!valid) {
-            return false;
-        }
-    }
+    id = ToHex(bytes.data(), bytes.size());
     return true;
+}
+
+// Origins never contain a line break, so one field holds the whole list.
+std::string JoinOrigins(const std::vector<std::string>& origins) {
+    std::string text;
+    for (const auto& origin : origins) {
+        text += (text.empty() ? "" : "\n") + origin;
+    }
+    return text;
+}
+
+std::vector<std::string> SplitOrigins(const std::string& text) {
+    std::vector<std::string> origins;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        origins.push_back(line);
+    }
+    return origins;
+}
+
+// The returned text holds the password; the caller cleanses it.
+std::string EncodeEntry(const EncryptedDatabase::Entry& entry) {
+    SimpleJSON json;
+    json["title"] = entry.title;
+    json["username"] = entry.username;
+    json["email"] = entry.email;
+    json["origins"] = JoinOrigins(entry.origins);
+    json["unconfirmed_address"] = entry.unconfirmed_address;
+    json["notes"] = entry.notes;
+    json["password"] = entry.password;
+    json["encrypted_password"] = entry.encrypted_password;
+    json["salt"] = entry.salt;
+    json["created_at"] = entry.created_at;
+    json["last_used"] = entry.last_used;
+    std::string text = json.toEscapedString();
+    CleanseJson(json);
+    return text;
+}
+
+bool DecodeEntry(const std::string& id, const std::string& text,
+                 EncryptedDatabase::Entry& entry) {
+    constexpr const char* fields[] = {
+        "title", "username", "email", "origins", "unconfirmed_address", "notes",
+        "password", "encrypted_password", "salt", "created_at", "last_used"};
+    SimpleJSON json;
+    const bool valid = IsEntryId(id) && json.parseEscaped(text) &&
+        json.data.size() == std::size(fields) &&
+        std::all_of(std::begin(fields), std::end(fields),
+                    [&json](const char* field) { return json.isMember(field); });
+    if (valid) {
+        SecureMemory::Cleanse(entry.password);
+        entry.id = id;
+        entry.title = json["title"];
+        entry.username = json["username"];
+        entry.email = json["email"];
+        entry.origins = SplitOrigins(json["origins"]);
+        entry.unconfirmed_address = json["unconfirmed_address"];
+        entry.notes = json["notes"];
+        entry.password = json["password"];
+        entry.encrypted_password = json["encrypted_password"];
+        entry.salt = json["salt"];
+        entry.created_at = json["created_at"];
+        entry.last_used = json["last_used"];
+    }
+    CleanseJson(json);
+    return valid;
 }
 
 std::string EncodeDatabase(const SimpleJSON& json) {
     std::string members = json.toEscapedString();
-    std::string payload = DATABASE_PAYLOAD_PREFIX + members;
+    std::string payload = CONTENT_V4_PREFIX + members;
     SecureMemory::Cleanse(members);
     return payload;
 }
 
-// Older payloads are converted to escaped records in memory. lossless is false
-// when re-encoding the parsed data does not reproduce the payload, which means
-// that an unescaped character has damaged it.
-bool DecodeDatabase(const std::string& payload, SimpleJSON& json,
-                    bool& legacy, bool& lossless) {
-    lossless = true;
-    legacy = !HasPrefix(payload, DATABASE_PAYLOAD_PREFIX);
-    if (!legacy) {
-        std::string members = payload.substr(sizeof(DATABASE_PAYLOAD_PREFIX) - 1);
-        bool valid = json.parseEscaped(members) && json["version"] == "3.0";
-        SecureMemory::Cleanse(members);
-        for (const auto& [key, value] : json.data) {
-            SimpleJSON record;
-            valid = valid && (!IsUserKey(key) || record.parseEscaped(value));
-            CleanseJson(record);
-        }
-        if (!valid) {
-            CleanseJson(json);
-        }
-        return valid;
-    }
-
-    if (!json.parseFromString(payload)) {
+// Strict reader for content version 4.0. Addresses are not normalized again: a later
+// change of the address rules must not lock the user out of the database.
+bool DecodeDatabase(const std::string& payload, SimpleJSON& json) {
+    if (!HasPrefix(payload, CONTENT_V4_PREFIX)) {
         return false;
     }
-    std::string canonical = json.toJsonString();
-    lossless = canonical == payload;
-    SecureMemory::Cleanse(canonical);
-    for (auto& [key, value] : json.data) {
-        if (!IsUserKey(key)) {
+    std::string members = payload.substr(sizeof(CONTENT_V4_PREFIX) - 1);
+    bool valid = json.parseEscaped(members) && json["version"] == CONTENT_VERSION &&
+                 json["algorithm"] == CONTENT_ALGORITHM && !json["created_at"].empty();
+    SecureMemory::Cleanse(members);
+    for (const auto& [key, value] : json.data) {
+        if (valid && !IsHeaderKey(key)) {
+            EncryptedDatabase::Entry entry;
+            valid = HasPrefix(key, ENTRY_KEY_PREFIX) &&
+                    DecodeEntry(key.substr(sizeof(ENTRY_KEY_PREFIX) - 1), value, entry);
+        }
+    }
+    if (!valid) {
+        CleanseJson(json);
+    }
+    return valid;
+}
+
+// Converts a record of content version 1.0 to 3.0, which was keyed by username.
+bool ConvertOlderRecord(const std::string& username, const SimpleJSON& record,
+                        EncryptedDatabase::Entry& entry) {
+    if (!GenerateEntryId(entry.id)) {
+        return false;
+    }
+    entry.username = username;
+    entry.email = record["email"];
+    entry.password = record["password"];
+    entry.encrypted_password = record["encrypted_password"];
+    entry.salt = record["salt"];
+    entry.created_at = record["created_at"];
+    entry.last_used = record["last_login"];
+
+    const std::string& website = record["website"];
+    std::string origin;
+    if (WebOrigin::Normalize(website, origin)) {
+        entry.origins.push_back(origin);
+        entry.title = WebOrigin::DisplayHost(origin);
+        // Only the origin is used for matching; keep a longer address readable.
+        if (website != origin && website != origin + "/" && website != entry.title) {
+            entry.notes = "Website: " + website;
+        }
+    } else {
+        entry.unconfirmed_address = website;
+        entry.title = website.empty() ? username : website;
+    }
+    return true;
+}
+
+// Reads content versions 1.0 to 3.0 and converts them to 4.0 in memory. lossless is
+// false when the older text holds anything that the result does not represent, for
+// example because an unescaped character has damaged it.
+bool DecodeOlderDatabase(const std::string& payload, SimpleJSON& json, bool& lossless) {
+    SimpleJSON older;
+    const bool escaped = HasPrefix(payload, CONTENT_V3_PREFIX);
+    bool valid = false;
+    lossless = true;
+    if (escaped) {
+        std::string members = payload.substr(sizeof(CONTENT_V3_PREFIX) - 1);
+        valid = older.parseEscaped(members) && older["version"] == "3.0";
+        SecureMemory::Cleanse(members);
+    } else if (HasPrefix(payload, "{")) {
+        valid = older.parseFromString(payload);
+        std::string canonical = older.toJsonString();
+        lossless = canonical == payload;
+        SecureMemory::Cleanse(canonical);
+    }
+
+    for (const auto& [key, value] : older.data) {
+        if (!valid || IsHeaderKey(key)) {
             continue;
         }
+        if (!HasPrefix(key, "user_") || key.size() <= 5) {
+            lossless = false;
+            continue;
+        }
+        const std::string username = key.substr(5);
         SimpleJSON record;
-        const bool parsed = record.parseFromString(value);
-        std::string recordText = record.toJsonString();
-        lossless = lossless && parsed && recordText == value;
-        SecureMemory::Cleanse(recordText);
-        SecureMemory::Cleanse(value);
-        value = record.toEscapedString();
+        if (escaped) {
+            valid = record.parseEscaped(value);
+        } else {
+            const bool parsed = record.parseFromString(value);
+            std::string recordText = record.toJsonString();
+            lossless = lossless && parsed && recordText == value;
+            SecureMemory::Cleanse(recordText);
+        }
+        for (const auto& [field, content] : record.data) {
+            const bool known = field == "username" ? content == username
+                : field == "email" || field == "website" || field == "password" ||
+                  field == "encrypted_password" || field == "salt" ||
+                  field == "created_at" || field == "last_login";
+            lossless = lossless && known;
+        }
+        EncryptedDatabase::Entry entry;
+        valid = valid && ConvertOlderRecord(username, record, entry);
+        if (valid) {
+            json.data[EntryKey(entry.id)] = EncodeEntry(entry);
+        }
         CleanseJson(record);
     }
-    json["version"] = "3.0";
-    json["algorithm"] = "scrypt/AES-256-GCM";
-    return true;
+
+    json["version"] = CONTENT_VERSION;
+    json["algorithm"] = CONTENT_ALGORITHM;
+    json["created_at"] = older["created_at"].empty() ? "0" : older["created_at"];
+    CleanseJson(older);
+    if (!valid) {
+        CleanseJson(json);
+    }
+    return valid;
 }
 
 } // namespace
@@ -475,9 +631,9 @@ bool EncryptedDatabase::initialize() {
         }
     } else {
         std::cout << "[NEW] Creating encrypted database..." << std::endl;
-        database_json_.data["version"] = "3.0";
+        database_json_.data["version"] = CONTENT_VERSION;
         database_json_.data["created_at"] = std::to_string(std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
-        database_json_.data["algorithm"] = "scrypt/AES-256-GCM";
+        database_json_.data["algorithm"] = CONTENT_ALGORITHM;
         is_loaded_ = true;
         is_modified_ = true;
 
@@ -497,95 +653,149 @@ bool EncryptedDatabase::isStorableField(const std::string& value) {
     });
 }
 
-bool EncryptedDatabase::addUser(const UserRecord& record) {
-    if (!is_loaded_) {
-        std::cerr << "[X] Database not loaded" << std::endl;
+bool EncryptedDatabase::isStorableText(const std::string& value) {
+    return std::none_of(value.begin(), value.end(), [](unsigned char c) {
+        return (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f;
+    });
+}
+
+// Validates, normalizes and persists one entry, restoring the memory on failure.
+bool EncryptedDatabase::storeEntry(const Entry& entry) {
+    if (!is_loaded_ || !IsEntryId(entry.id) || entry.title.empty() ||
+        entry.username.empty() || entry.origins.size() > MAX_ORIGINS ||
+        !isStorableField(entry.title) || !isStorableField(entry.username) ||
+        !isStorableField(entry.email) || !isStorableField(entry.unconfirmed_address) ||
+        !isStorableText(entry.notes)) {
+        std::cerr << "[X] Entry has an empty or invalid field" << std::endl;
         return false;
     }
-    if (record.username.empty() || !isStorableField(record.username) ||
-        !isStorableField(record.email) || !isStorableField(record.website)) {
-        std::cerr << "[X] Record contains an empty username or unsupported characters" << std::endl;
-        return false;
+    Entry normalized = entry;
+    normalized.origins.clear();
+    for (const auto& address : entry.origins) {
+        std::string origin;
+        if (!WebOrigin::Normalize(address, origin)) {
+            std::cerr << "[X] Entry has an invalid website address" << std::endl;
+            return false;
+        }
+        if (std::find(normalized.origins.begin(), normalized.origins.end(), origin) ==
+            normalized.origins.end()) {
+            normalized.origins.push_back(origin);
+        }
     }
-    
-    std::cout << "[USER] Adding user: " << record.username << std::endl;
-    
-    // Check if user already exists
-    std::string user_key = "user_" + record.username;
-    if (database_json_.isMember(user_key)) {
-        std::cerr << "[X] User already exists: " << record.username << std::endl;
-        return false;
-    }
-    
-    SimpleJSON user_data = record.toJson();
+
+    const std::string key = EntryKey(entry.id);
     const bool previousModifiedState = is_modified_;
-
-    // Add to database
-    database_json_.data[user_key] = user_data.toEscapedString();
-    CleanseJson(user_data);
-    
+    auto previous = database_json_.data.extract(key);
+    database_json_.data[key] = EncodeEntry(normalized);
     is_modified_ = true;
-    
-    // Save database
     if (!saveDatabase()) {
-        database_json_.data.erase(user_key);
+        SecureMemory::Cleanse(database_json_.data[key]);
+        database_json_.data.erase(key);
+        if (!previous.empty()) {
+            database_json_.data.insert(std::move(previous));
+        }
         is_modified_ = previousModifiedState;
-        std::cerr << "[X] Failed to save database after adding user" << std::endl;
+        std::cerr << "[X] Failed to save the entry" << std::endl;
         return false;
     }
-    
-    std::cout << "[OK] User added successfully: " << record.username << std::endl;
+    if (!previous.empty()) {
+        SecureMemory::Cleanse(previous.mapped());
+    }
     return true;
 }
 
-bool EncryptedDatabase::getUser(const std::string& username, UserRecord& record) {
-    if (!is_loaded_) {
-        std::cerr << "[X] Database not loaded" << std::endl;
+bool EncryptedDatabase::addEntry(Entry& entry) {
+    Entry added = entry;
+    if (!GenerateEntryId(added.id) || database_json_.isMember(EntryKey(added.id)) ||
+        !storeEntry(added)) {
         return false;
     }
-    
-    std::string user_key = "user_" + username;
-    if (!database_json_.isMember(user_key)) {
-        return false;
-    }
-    
-    SimpleJSON user_data;
-    if (!user_data.parseEscaped(database_json_.data.at(user_key))) {
-        return false;
-    }
-    
-    SecureMemory::Cleanse(record.password);
-    record = UserRecord::fromJson(user_data);
-    CleanseJson(user_data);
-    
+    entry.id = added.id;
     return true;
 }
 
-bool EncryptedDatabase::verifyCredentials(const std::string& username, const std::string& password) {
-    UserRecord record;
-    if (!getUser(username, record)) {
+bool EncryptedDatabase::getEntry(const std::string& id, Entry& entry) const {
+    const auto stored = database_json_.data.find(EntryKey(id));
+    return is_loaded_ && stored != database_json_.data.end() &&
+           DecodeEntry(id, stored->second, entry);
+}
+
+bool EncryptedDatabase::updateEntry(const Entry& entry) {
+    return database_json_.isMember(EntryKey(entry.id)) && storeEntry(entry);
+}
+
+bool EncryptedDatabase::deleteEntry(const std::string& id) {
+    if (!is_loaded_ || !database_json_.isMember(EntryKey(id))) {
         return false;
     }
-    
-    if (record.hasRecoverablePassword()) {
-        return password.size() == record.password.size() &&
-               CRYPTO_memcmp(password.data(), record.password.data(), password.size()) == 0;
+    const bool previousModifiedState = is_modified_;
+    auto removed = database_json_.data.extract(EntryKey(id));
+    is_modified_ = true;
+    if (!saveDatabase()) {
+        database_json_.data.insert(std::move(removed));
+        is_modified_ = previousModifiedState;
+        std::cerr << "[X] Failed to save database after deleting an entry" << std::endl;
+        return false;
     }
-    if (record.encrypted_password.empty()) {
+    SecureMemory::Cleanse(removed.mapped());
+    return true;
+}
+
+std::vector<EncryptedDatabase::EntrySummary> EncryptedDatabase::listEntries() const {
+    std::vector<EntrySummary> entries;
+    for (const auto& [key, value] : database_json_.data) {
+        Entry entry;
+        if (is_loaded_ && HasPrefix(key, ENTRY_KEY_PREFIX) &&
+            DecodeEntry(key.substr(sizeof(ENTRY_KEY_PREFIX) - 1), value, entry)) {
+            entries.push_back({entry.id, entry.title, entry.username, entry.email,
+                               entry.origins, entry.unconfirmed_address});
+        }
+    }
+    std::sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
+        return std::tie(left.title, left.username, left.id) <
+               std::tie(right.title, right.username, right.id);
+    });
+    return entries;
+}
+
+std::vector<EncryptedDatabase::EntrySummary> EncryptedDatabase::findByOrigin(
+    const std::string& address) const {
+    std::string origin;
+    if (!WebOrigin::Normalize(address, origin)) {
+        return {};
+    }
+    std::vector<EntrySummary> entries = listEntries();
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [&origin](const auto& entry) {
+                      return std::find(entry.origins.begin(), entry.origins.end(), origin) ==
+                             entry.origins.end();
+                  }),
+                  entries.end());
+    return entries;
+}
+
+bool EncryptedDatabase::verifyPassword(const std::string& id, const std::string& password) const {
+    Entry entry;
+    if (!getEntry(id, entry)) {
+        return false;
+    }
+    if (entry.hasRecoverablePassword()) {
+        return password.size() == entry.password.size() &&
+               CRYPTO_memcmp(password.data(), entry.password.data(), password.size()) == 0;
+    }
+    if (entry.encrypted_password.empty()) {
         return false;
     }
 
-    // Hash the provided password with the stored salt
-    std::string computed_hash;
-    if (!hashPassword(password, record.salt, computed_hash)) {
-        return false;
-    }
-    
-    const bool matches = computed_hash.size() == record.encrypted_password.size() &&
-        CRYPTO_memcmp(computed_hash.data(), record.encrypted_password.data(),
-                      computed_hash.size()) == 0;
-    SecureMemory::Cleanse(computed_hash);
-    return matches;
+    // Older entries hold SHA-256(password + salt) as hex.
+    std::string input = password + entry.salt;
+    std::array<uint8_t, 32> digest{};
+    unsigned int length = 0;
+    const bool hashed = EVP_Digest(input.data(), input.size(), digest.data(), &length,
+                                   EVP_sha256(), nullptr) == 1 && length == digest.size();
+    SecureMemory::Cleanse(input);
+    const std::string computed = ToHex(digest.data(), digest.size());
+    return hashed && computed.size() == entry.encrypted_password.size() &&
+           CRYPTO_memcmp(computed.data(), entry.encrypted_password.data(), computed.size()) == 0;
 }
 
 bool EncryptedDatabase::loadDatabase() {
@@ -612,8 +822,9 @@ bool EncryptedDatabase::loadDatabase() {
     file.close();
 
     std::string jsonData;
-    needs_migration_ = HasMagic(fileContent, DATABASE_V2);
-    if (needs_migration_ || HasMagic(fileContent, DATABASE_V3)) {
+    const bool current = HasMagic(fileContent, DATABASE_V4);
+    needs_migration_ = false;
+    if (current || HasMagic(fileContent, DATABASE_V3) || HasMagic(fileContent, DATABASE_V2)) {
         if (!DecryptDatabasePayload(master_password_.get(), fileContent, jsonData)) {
             std::cerr << "[X] Database authentication failed: wrong password or modified data"
                       << std::endl;
@@ -632,22 +843,23 @@ bool EncryptedDatabase::loadDatabase() {
         jsonData.assign(reinterpret_cast<const char*>(fileContent.data() + legacyHeaderSize),
                         fileContent.size() - legacyHeaderSize);
         is_modified_ = true;
-        std::cout << "[MIGRATE] Loaded legacy plaintext database; converting to PQCDB003"
+        std::cout << "[MIGRATE] Loaded legacy plaintext database; converting to PQCDB004"
                   << std::endl;
     }
 
-    bool legacyPayload = false;
     bool lossless = true;
-    const bool decoded = DecodeDatabase(jsonData, database_json_, legacyPayload, lossless);
+    const bool decoded = current ? DecodeDatabase(jsonData, database_json_)
+                                 : DecodeOlderDatabase(jsonData, database_json_, lossless);
     SecureMemory::Cleanse(jsonData);
     if (!decoded) {
         std::cerr << "[X] Decrypted database payload is invalid" << std::endl;
         return false;
     }
-    if (legacyPayload && !is_modified_) {
+    if (!current && !is_modified_) {
         needs_migration_ = true;
-        // An older unescaped character hid some records. Rewriting the file would
-        // lose them for good, so keep the encrypted original next to it.
+        // The older content could not be converted completely, usually because an
+        // unescaped character hid some records. Rewriting the file would lose them
+        // for good, so keep the encrypted original next to it.
         const std::string recoveryPath = database_path_ + ".recovery";
         if (!lossless && !std::filesystem::exists(recoveryPath)) {
             if (!AtomicFile::Write(recoveryPath, fileContent)) {
@@ -687,7 +899,7 @@ bool EncryptedDatabase::saveDatabase() {
 
     is_modified_ = false;
     needs_migration_ = false;
-    std::cout << "[OK] Database saved as PQCDB003 (scrypt + AES-256-GCM)" << std::endl;
+    std::cout << "[OK] Database saved as PQCDB004 (scrypt + AES-256-GCM)" << std::endl;
     return true;
 }
 
@@ -699,47 +911,7 @@ bool EncryptedDatabase::migrateDatabase() {
         return false;
     }
     needs_migration_ = false;
-    std::cout << "[MIGRATE] Database re-encrypted as PQCDB003" << std::endl;
-    return true;
-}
-
-bool EncryptedDatabase::hashPassword(const std::string& password, const std::string& salt, std::string& hash) {
-    // Kept for compatibility with existing credential records.
-    std::string input = password + salt;
-    std::array<uint8_t, 32> hashBuffer{};
-    unsigned int hashLength = 0;
-    if (EVP_Digest(input.data(), input.size(), hashBuffer.data(), &hashLength,
-                   EVP_sha256(), nullptr) != 1 || hashLength != hashBuffer.size()) {
-        OPENSSL_cleanse(input.data(), input.size());
-        OPENSSL_cleanse(hashBuffer.data(), hashBuffer.size());
-        return false;
-    }
-    OPENSSL_cleanse(input.data(), input.size());
-    
-    std::stringstream ss;
-    for (uint8_t byte : hashBuffer) {
-        ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(byte);
-    }
-    hash = ss.str();
-    OPENSSL_cleanse(hashBuffer.data(), hashBuffer.size());
-    
-    return true;
-}
-
-bool EncryptedDatabase::generateSalt(std::string& salt) {
-    uint8_t salt_buffer[32];
-    if (RAND_bytes(salt_buffer, sizeof(salt_buffer)) != 1) {
-        OPENSSL_cleanse(salt_buffer, sizeof(salt_buffer));
-        return false;
-    }
-    
-    std::stringstream ss;
-    for (int i = 0; i < 32; i++) {
-        ss << std::hex << std::setw(2) << std::setfill('0') << (int)salt_buffer[i];
-    }
-    salt = ss.str();
-    OPENSSL_cleanse(salt_buffer, sizeof(salt_buffer));
-    
+    std::cout << "[MIGRATE] Database re-encrypted as PQCDB004" << std::endl;
     return true;
 }
 
@@ -761,126 +933,28 @@ bool EncryptedDatabase::generateRecoveryKey(std::string& recovery_key) {
     return recovery_key.size() == 72;
 }
 
-std::vector<std::string> EncryptedDatabase::getAllUsernames() {
-    std::vector<std::string> usernames;
-    
-    if (!is_loaded_) {
-        return usernames;
-    }
-    
-    // Get all user keys
-    for (const auto& member : database_json_.getMemberNames()) {
-        if (member.substr(0, 5) == "user_") {
-            usernames.push_back(member.substr(5));
-        }
-    }
-    
-    return usernames;
-}
-
-std::map<std::string, std::string> EncryptedDatabase::getStatistics() {
-    std::map<std::string, std::string> stats;
-    
+std::map<std::string, std::string> EncryptedDatabase::getStatistics() const {
     std::size_t total = 0;
     std::size_t recoverable = 0;
-    for (const auto& username : getAllUsernames()) {
-        UserRecord record;
-        if (getUser(username, record)) {
+    std::size_t unconfirmed = 0;
+    for (const auto& summary : listEntries()) {
+        Entry entry;
+        if (getEntry(summary.id, entry)) {
             ++total;
-            recoverable += record.hasRecoverablePassword() ? 1 : 0;
+            recoverable += entry.hasRecoverablePassword() ? 1 : 0;
+            unconfirmed += entry.unconfirmed_address.empty() ? 0 : 1;
         }
     }
-    stats["Total Users"] = std::to_string(total);
-    stats["Recoverable Passwords"] = std::to_string(recoverable);
-    stats["Verify Only"] = std::to_string(total - recoverable);
-    stats["Database Path"] = database_path_;
-    stats["Encryption Algorithm"] = "scrypt/AES-256-GCM";
-    stats["Status"] = is_loaded_ ? "Loaded" : "Not Loaded";
-    stats["Modified"] = is_modified_ ? "Yes" : "No";
-    
-    return stats;
-}
-
-bool EncryptedDatabase::updateUser(const std::string& username, const UserRecord& record) {
-    if (!is_loaded_) {
-        std::cerr << "[X] Database not loaded" << std::endl;
-        return false;
-    }
-    
-    std::string user_key = "user_" + username;
-    if (!database_json_.isMember(user_key)) {
-        std::cerr << "[X] User not found: " << username << std::endl;
-        return false;
-    }
-    
-    if (record.username.empty() || !isStorableField(record.username) ||
-        !isStorableField(record.email) || !isStorableField(record.website)) {
-        std::cerr << "[X] Record contains an empty username or unsupported characters" << std::endl;
-        return false;
-    }
-
-    const std::string new_key = "user_" + record.username;
-    const bool renamed = new_key != user_key;
-    if (renamed && database_json_.isMember(new_key)) {
-        std::cerr << "[X] User already exists: " << record.username << std::endl;
-        return false;
-    }
-
-    const std::string previousRecord = database_json_.data[user_key];
-    const bool previousModifiedState = is_modified_;
-
-    // Update user record
-    SimpleJSON user_data = record.toJson();
-    if (renamed) {
-        database_json_.data.erase(user_key);
-    }
-    database_json_.data[new_key] = user_data.toEscapedString();
-    CleanseJson(user_data);
-    
-    is_modified_ = true;
-    
-    // Save database
-    if (!saveDatabase()) {
-        if (renamed) {
-            database_json_.data.erase(new_key);
-        }
-        database_json_.data[user_key] = previousRecord;
-        is_modified_ = previousModifiedState;
-        std::cerr << "[X] Failed to save database after updating user" << std::endl;
-        return false;
-    }
-    
-    std::cout << "[OK] User updated successfully: " << record.username << std::endl;
-    return true;
-}
-
-bool EncryptedDatabase::deleteUser(const std::string& username) {
-    if (!is_loaded_) {
-        std::cerr << "[X] Database not loaded" << std::endl;
-        return false;
-    }
-    
-    std::string user_key = "user_" + username;
-    if (!database_json_.isMember(user_key)) {
-        std::cerr << "[X] User not found: " << username << std::endl;
-        return false;
-    }
-    
-    const bool previousModifiedState = is_modified_;
-    auto removedRecord = database_json_.data.extract(user_key);
-    
-    is_modified_ = true;
-    
-    // Save database
-    if (!saveDatabase()) {
-        database_json_.data.insert(std::move(removedRecord));
-        is_modified_ = previousModifiedState;
-        std::cerr << "[X] Failed to save database after deleting user" << std::endl;
-        return false;
-    }
-    
-    std::cout << "[OK] User deleted successfully: " << username << std::endl;
-    return true;
+    return {
+        {"Total Entries", std::to_string(total)},
+        {"Recoverable Passwords", std::to_string(recoverable)},
+        {"Verify Only", std::to_string(total - recoverable)},
+        {"Addresses to Confirm", std::to_string(unconfirmed)},
+        {"Database Path", database_path_},
+        {"Encryption Algorithm", CONTENT_ALGORITHM},
+        {"Status", is_loaded_ ? "Loaded" : "Not Loaded"},
+        {"Modified", is_modified_ ? "Yes" : "No"},
+    };
 }
 
 bool EncryptedDatabase::exportBackup(const std::string& backup_path, const std::string& backup_password) {
@@ -902,14 +976,14 @@ bool EncryptedDatabase::exportBackup(const std::string& backup_path, const std::
     }
 
     SimpleJSON envelope;
-    envelope["backup_version"] = "2";
+    envelope["backup_version"] = "3";
     envelope["created_at"] = std::to_string(
         std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
     std::string databasePayload = EncodeDatabase(database_json_);
     envelope["database_payload"] = databasePayload;
 
     std::string envelopeMembers = envelope.toEscapedString();
-    std::string plaintext = BACKUP_PAYLOAD_PREFIX + envelopeMembers;
+    std::string plaintext = BACKUP_V3_PREFIX + envelopeMembers;
     SecureMemory::Cleanse(envelopeMembers);
     SecureMemory::Cleanse(databasePayload);
     std::vector<uint8_t> encryptedBackup;
@@ -926,7 +1000,7 @@ bool EncryptedDatabase::exportBackup(const std::string& backup_path, const std::
         return false;
     }
 
-    std::cout << "[OK] Database backup exported as PQCBKP02: " << backupAbsolute
+    std::cout << "[OK] Database backup exported as PQCBKP03: " << backupAbsolute
               << std::endl;
     return true;
 }
@@ -959,9 +1033,13 @@ bool EncryptedDatabase::importBackup(const std::string& backup_path, const std::
 
     SimpleJSON envelope;
     bool envelopeValid = false;
-    if (HasPrefix(envelopeText, BACKUP_PAYLOAD_PREFIX)) {
-        std::string members = envelopeText.substr(sizeof(BACKUP_PAYLOAD_PREFIX) - 1);
-        envelopeValid = envelope.parseEscaped(members) && envelope["backup_version"] == "2";
+    const bool current = HasMagic(encryptedBackup, BACKUP_V3);
+    if (current || HasPrefix(envelopeText, BACKUP_V2_PREFIX)) {
+        const char* prefix = current ? BACKUP_V3_PREFIX : BACKUP_V2_PREFIX;
+        std::string members = HasPrefix(envelopeText, prefix)
+            ? envelopeText.substr(std::char_traits<char>::length(prefix)) : std::string();
+        envelopeValid = envelope.parseEscaped(members) &&
+                        envelope["backup_version"] == (current ? "3" : "2");
         SecureMemory::Cleanse(members);
     } else {
         // Original unescaped envelope.
@@ -978,11 +1056,11 @@ bool EncryptedDatabase::importBackup(const std::string& backup_path, const std::
     CleanseJson(envelope);
 
     SimpleJSON importedDatabase;
-    bool legacyPayload = false;
     bool lossless = true;
     if (!envelopeValid ||
-        !DecodeDatabase(databasePayload, importedDatabase, legacyPayload, lossless) ||
-        !lossless || !ValidateDatabaseJson(importedDatabase)) {
+        !(current ? DecodeDatabase(databasePayload, importedDatabase)
+                  : DecodeOlderDatabase(databasePayload, importedDatabase, lossless)) ||
+        !lossless) {
         SecureMemory::Cleanse(databasePayload);
         CleanseJson(importedDatabase);
         std::cerr << "[X] Authenticated backup contains an invalid database" << std::endl;
@@ -1013,27 +1091,6 @@ bool EncryptedDatabase::importBackup(const std::string& backup_path, const std::
     is_modified_ = false;
     std::cout << "[OK] Database restored from authenticated backup" << std::endl;
     return true;
-}
-
-bool EncryptedDatabase::changePassword(const std::string& username, const std::string& old_password, const std::string& new_password) {
-    // Verify old password first
-    if (!verifyCredentials(username, old_password)) {
-        return false;
-    }
-    
-    // Get user record
-    UserRecord record;
-    if (!getUser(username, record)) {
-        return false;
-    }
-    
-    SecureMemory::Cleanse(record.password);
-    record.password = new_password;
-    record.salt.clear();
-    record.encrypted_password.clear();
-    
-    // Save updated record
-    return updateUser(username, record);
 }
 
 bool EncryptedDatabase::changeMasterPassword(const std::string& old_password,
@@ -1079,33 +1136,4 @@ bool EncryptedDatabase::completeMasterPasswordChange(const std::string& new_pass
     }
     is_modified_ = false;
     return true;
-}
-
-// UserRecord methods
-SimpleJSON EncryptedDatabase::UserRecord::toJson() const {
-    SimpleJSON json;
-    json["username"] = username;
-    json["email"] = email;
-    json["website"] = website;
-    if (!password.empty()) {
-        json["password"] = password;
-    }
-    json["encrypted_password"] = encrypted_password;
-    json["salt"] = salt;
-    json["created_at"] = created_at;
-    json["last_login"] = last_login;
-    return json;
-}
-
-EncryptedDatabase::UserRecord EncryptedDatabase::UserRecord::fromJson(const SimpleJSON& json) {
-    UserRecord record;
-    record.username = json["username"];
-    record.email = json["email"];
-    record.website = json.isMember("website") ? json["website"] : "";
-    record.password = json["password"];
-    record.encrypted_password = json["encrypted_password"];
-    record.salt = json["salt"];
-    record.created_at = json["created_at"];
-    record.last_login = json["last_login"];
-    return record;
 }

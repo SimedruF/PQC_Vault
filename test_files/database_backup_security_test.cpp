@@ -37,16 +37,22 @@ bool ContainsText(const std::vector<uint8_t>& data, const std::string& text) {
     return std::search(data.begin(), data.end(), text.begin(), text.end()) != data.end();
 }
 
-EncryptedDatabase::UserRecord MakeRecord(const std::string& username) {
-    EncryptedDatabase::UserRecord record;
-    record.username = username;
-    record.email = username + "@backup.test";
-    record.website = "https://backup.test/" + username;
-    record.encrypted_password = "verifier-for-" + username;
-    record.salt = "salt-for-" + username;
-    record.created_at = "100";
-    record.last_login = "200";
-    return record;
+EncryptedDatabase::Entry MakeEntry(const std::string& username) {
+    EncryptedDatabase::Entry entry;
+    entry.title = "Site of " + username;
+    entry.username = username;
+    entry.email = username + "@backup.test";
+    entry.origins = {"https://" + username + ".backup.test"};
+    entry.password = "password-of-" + username;
+    entry.created_at = "100";
+    entry.last_used = "200";
+    return entry;
+}
+
+SimpleJSON ToJson(const LegacyFixture::Fields& fields) {
+    SimpleJSON json;
+    json.data = fields;
+    return json;
 }
 
 } // namespace
@@ -70,9 +76,9 @@ int main() {
 
         EncryptedDatabase database(databasePath.string(), masterPassword);
         success &= Expect(database.initialize(), "create source database");
-        const auto alice = MakeRecord("alice");
-        const auto bob = MakeRecord("bob");
-        success &= Expect(database.addUser(alice), "add source record");
+        auto alice = MakeEntry("alice");
+        auto bob = MakeEntry("bob");
+        success &= Expect(database.addEntry(alice), "add source record");
 
         std::string recoveryKey;
         success &= Expect(database.generateRecoveryKey(recoveryKey) &&
@@ -83,10 +89,10 @@ int main() {
                           "export authenticated backup");
         const std::vector<uint8_t> validBackup = ReadAll(backupPath);
         success &= Expect(validBackup.size() > 8 &&
-                          std::string(validBackup.begin(), validBackup.begin() + 8) == "PQCBKP02",
-                          "write PQCBKP02 magic and versioned container");
+                          std::string(validBackup.begin(), validBackup.begin() + 8) == "PQCBKP03",
+                          "write PQCBKP03 magic and versioned container");
         success &= Expect(!ContainsText(validBackup, alice.email) &&
-                          !ContainsText(validBackup, alice.encrypted_password),
+                          !ContainsText(validBackup, alice.password),
                           "backup does not expose database fields in plaintext");
 
         AtomicFile::Testing::FailNextWriteBeforeReplace();
@@ -97,7 +103,7 @@ int main() {
         success &= Expect(!database.exportBackup(databasePath.string(), recoveryKey),
                           "refuse to overwrite live database with a backup");
 
-        success &= Expect(database.addUser(bob), "change live database after backup");
+        success &= Expect(database.addEntry(bob), "change live database after backup");
         const std::vector<uint8_t> databaseBeforeFailures = ReadAll(databasePath);
 
         success &= Expect(!database.importBackup(backupPath.string(), "wrong recovery key"),
@@ -127,66 +133,92 @@ int main() {
                           "simulate interruption during authenticated import");
         success &= Expect(ReadAll(databasePath) == databaseBeforeFailures,
                           "interrupted import preserves live database byte-for-byte");
-        EncryptedDatabase::UserRecord bobBeforeRestore;
-        success &= Expect(database.getUser("bob", bobBeforeRestore),
+        EncryptedDatabase::Entry bobBeforeRestore;
+        success &= Expect(database.getEntry(bob.id, bobBeforeRestore),
                           "failed imports preserve in-memory database state");
 
         success &= Expect(database.importBackup(backupPath.string(), recoveryKey),
                           "restore valid authenticated backup");
-        EncryptedDatabase::UserRecord restoredAlice;
-        EncryptedDatabase::UserRecord removedBob;
-        success &= Expect(database.getUser("alice", restoredAlice) &&
+        EncryptedDatabase::Entry restoredAlice;
+        EncryptedDatabase::Entry removedBob;
+        success &= Expect(database.getEntry(alice.id, restoredAlice) &&
                           restoredAlice.email == alice.email,
                           "restore backed-up record in live database owner");
-        success &= Expect(!database.getUser("bob", removedBob),
+        success &= Expect(!database.getEntry(bob.id, removedBob),
                           "replace records that were not present in backup");
 
         EncryptedDatabase reopened(databasePath.string(), masterPassword);
         success &= Expect(reopened.initialize(),
                           "restored database remains encrypted with current master password");
-        EncryptedDatabase::UserRecord reopenedAlice;
-        success &= Expect(reopened.getUser("alice", reopenedAlice) &&
-                          reopenedAlice.website == alice.website,
+        EncryptedDatabase::Entry reopenedAlice;
+        success &= Expect(reopened.getEntry(alice.id, reopenedAlice) &&
+                          reopenedAlice.origins == alice.origins,
                           "restored database survives encrypted round-trip");
 
-        auto special = MakeRecord("special");
+        auto special = MakeEntry("special");
         special.password = "p\"{\\}";
-        success &= Expect(reopened.addUser(special) &&
+        success &= Expect(reopened.addEntry(special) &&
                           reopened.exportBackup(backupPath.string(), recoveryKey) &&
-                          reopened.deleteUser("special") &&
+                          reopened.deleteEntry(special.id) &&
                           reopened.importBackup(backupPath.string(), recoveryKey) &&
-                          reopened.getUser("special", reopenedAlice) &&
+                          reopened.getEntry(special.id, reopenedAlice) &&
                           reopenedAlice.password == special.password,
                           "backup keeps recoverable passwords with special characters");
 
-        // Backups made before the scrypt change must stay restorable.
-        SimpleJSON root;
-        root["version"] = "2.0";
-        root["created_at"] = "100";
-        root["algorithm"] = "scrypt/AES-256-GCM";
-        root["user_bob"] = bob.toJson().toJsonString();
-        SimpleJSON envelope;
-        envelope["backup_version"] = "1";
-        envelope["created_at"] = "100";
-        envelope["database_payload"] = root.toJsonString();
-        const std::string envelopeText = envelope.toJsonString();
-        const fs::path v1Path = testRoot / "v1.pqcbak";
+        // Older backups must stay restorable: PQCBKP01 and both contents of PQCBKP02.
+        const auto record = LegacyFixture::OlderRecord("bob", "https://bob.backup.test");
+        const auto restoresBob = [&]() {
+            const auto found = reopened.findByOrigin("https://bob.backup.test");
+            EncryptedDatabase::Entry entry;
+            return reopened.listEntries().size() == 1 && found.size() == 1 &&
+                   reopened.getEntry(found[0].id, entry) && entry.email == "bob@example.test" &&
+                   entry.encrypted_password == "verifier-bob" && entry.salt == "salt-bob";
+        };
+        for (const bool escaped : {false, true}) {
+            const auto encode = [escaped](const SimpleJSON& json) {
+                return escaped ? json.toEscapedString() : json.toJsonString();
+            };
+            SimpleJSON root;
+            root["version"] = escaped ? "3.0" : "2.0";
+            root["created_at"] = "100";
+            root["algorithm"] = "scrypt/AES-256-GCM";
+            root["user_bob"] = encode(ToJson(record));
+            SimpleJSON envelope;
+            envelope["backup_version"] = escaped ? "2" : "1";
+            envelope["created_at"] = "100";
+            envelope["database_payload"] = (escaped ? "PQCDBJSON3\n" : "") + encode(root);
+            const std::string text = (escaped ? "PQCBKJSON2\n" : "") + encode(envelope);
+            for (const bool firstContainer : {true, false}) {
+                if (firstContainer && escaped) continue;
+                const fs::path path = testRoot / "older.pqcbak";
+                success &= Expect(LegacyFixture::WriteContainer(
+                                      path, firstContainer ? "PQCBKP01" : "PQCBKP02",
+                                      firstContainer ? 1 : 2, recoveryKey,
+                                      LegacyFixture::Bytes(text),
+                                      firstContainer ? 32768 : 131072),
+                                  "create older backup fixture");
+                const auto backupBytes = ReadAll(path);
+                const auto liveBytes = ReadAll(databasePath);
+                success &= Expect(!reopened.importBackup(path.string(), "wrong recovery key") &&
+                                  ReadAll(databasePath) == liveBytes,
+                                  "reject wrong password of an older backup");
+                success &= Expect(reopened.importBackup(path.string(), recoveryKey) &&
+                                  restoresBob(), "restore an older backup");
+                success &= Expect(ReadAll(path) == backupBytes &&
+                                  LegacyFixture::Magic(databasePath) == "PQCDB004",
+                                  "restore writes the current format and keeps the backup file");
+            }
+        }
+
+        // A current container never accepts older content.
+        const fs::path mixedPath = testRoot / "mixed.pqcbak";
+        const auto liveBytes = ReadAll(databasePath);
         success &= Expect(LegacyFixture::WriteContainer(
-                              v1Path, "PQCBKP01", 1, recoveryKey,
-                              std::vector<uint8_t>(envelopeText.begin(), envelopeText.end())),
-                          "create PQCBKP01 fixture");
-        const auto v1Bytes = ReadAll(v1Path);
-        const auto databaseBeforeV1 = ReadAll(databasePath);
-        success &= Expect(!reopened.importBackup(v1Path.string(), "wrong recovery key") &&
-                          ReadAll(databasePath) == databaseBeforeV1,
-                          "reject wrong PQCBKP01 password");
-        EncryptedDatabase::UserRecord v1Record;
-        success &= Expect(reopened.importBackup(v1Path.string(), recoveryKey) &&
-                          reopened.getUser("bob", v1Record) && v1Record.email == bob.email,
-                          "restore PQCBKP01 backup");
-        success &= Expect(ReadAll(v1Path) == v1Bytes &&
-                          LegacyFixture::Magic(databasePath) == "PQCDB003",
-                          "restore writes the current database format and keeps the backup file");
+                              mixedPath, "PQCBKP03", 3, recoveryKey,
+                              LegacyFixture::Bytes("PQCBKJSON2\n{}"), 131072) &&
+                          !reopened.importBackup(mixedPath.string(), recoveryKey) &&
+                          ReadAll(databasePath) == liveBytes && restoresBob(),
+                          "reject older content in a current backup");
     } catch (const std::exception& error) {
         std::cerr << "FAILED with exception: " << error.what() << std::endl;
         success = false;

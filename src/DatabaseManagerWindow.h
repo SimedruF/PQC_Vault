@@ -8,17 +8,7 @@
 #include <vector>
 #include <memory>
 
-/**
- * @brief GUI Window for managing the encrypted database
- * 
- * This window provides a user-friendly interface for:
- * - Adding new users/credentials
- * - Viewing existing users
- * - Editing user information
- * - Deleting users
- * - Searching/filtering users
- * - Database statistics
- */
+// Vault window: lists, searches and edits entries, and handles database backups.
 class DatabaseManagerWindow {
 public:
     /**
@@ -65,15 +55,17 @@ private:
     char search_buffer_[256];
     char new_username_[256];
     char new_email_[256];
-    char new_website_[256];
+    char new_title_[256];
+    char new_origins_[4096];   // One address per line
+    char new_notes_[4096];
     char new_password_[256];
     char confirm_password_[256];
     char verification_password_[256];
     char backup_path_[512];
     char backup_password_[256];
     char backup_confirm_password_[256];
-    bool show_add_user_popup_;
-    bool show_edit_user_popup_;
+    bool show_add_entry_popup_;
+    bool show_edit_entry_popup_;
     bool show_delete_confirmation_;
     bool show_export_backup_popup_;
     bool show_import_backup_popup_;
@@ -81,8 +73,8 @@ private:
     bool confirm_restore_;
     bool show_passwords_;
     
-    // Current user data
-    std::string selected_username_;
+    std::string selected_id_;
+    std::string selected_title_;
     Request request_ = Request::None;
     bool show_statistics_popup_ = false;
     std::map<std::string, std::string> statistics_;
@@ -92,90 +84,39 @@ private:
     SecureMemory::SecureString copied_password_;
     double clipboard_clear_time_ = 0.0;
     bool password_verified_;
-    std::vector<std::string> filtered_usernames_;
+    std::vector<EncryptedDatabase::EntrySummary> filtered_entries_;
     
     // Error handling
     std::string error_message_;
     std::string success_message_;
     float message_timer_;
     
-    /**
-     * @brief Render the main user list
-     */
-    void renderUserList();
-    
-    /**
-     * @brief Render the toolbar with buttons
-     */
+    void renderEntryList();
     void renderToolbar();
-    
-    /**
-     * @brief Render the search bar
-     */
     void renderSearchBar();
-    
-    /**
-     * @brief Render the add user popup
-     */
-    void renderAddUserPopup();
-    
-    /**
-     * @brief Render the edit user popup
-     */
-    void renderEditUserPopup();
-    
-    /**
-     * @brief Render the delete confirmation popup
-     */
+    void renderAddEntryPopup();
+    void renderEditEntryPopup();
+    void renderEntryForm(bool editing);
     void renderDeleteConfirmation();
     void renderBackupPopups();
-    
-    /**
-     * @brief Render database statistics
-     */
-    void renderStatistics();
-    
-    /**
-     * @brief Render user details panel
-     */
-    void renderUserDetails();
-    
-    /**
-     * @brief Update filtered usernames based on search
-     */
-    void updateFilteredUsernames();
-    
-    /**
-     * @brief Add a new user
-     */
-    bool addNewUser();
-    
-    /**
-     * @brief Load the selected user into the form and open the edit dialog
-     */
-    void beginEditUser();
+    void renderStatisticsPopup();
+    void renderEntryDetails();
 
-    /**
-     * @brief Save the edit dialog for the selected user
-     * @return true if the changes were written to the database
-     */
-    bool editUser();
-    
-    /**
-     * @brief Delete selected user
-     */
-    void deleteUser();
-    
-    /**
-     * @brief Clear all input fields
-     */
+    void updateFilteredEntries();
+    void selectEntry(const EncryptedDatabase::EntrySummary& entry);
+    // Return false and show the reason if nothing was written.
+    bool addNewEntry();
+    bool editEntry();
+    void beginEditEntry();
+    void deleteEntry();
+    // Copies the form into entry, keeping the fields that the form does not show.
+    bool readForm(EncryptedDatabase::Entry& entry, bool password_required);
+
     void clearInputFields();
     void clearSensitiveUiState();
-    void selectUser(const std::string& username);
-    void renderStatisticsPopup();
+    void clearBackupSensitiveState();
     void copyPassword(const std::string& password);
     void clearCopiedPassword();
-    void clearBackupSensitiveState();
     
     /**
      * @brief Show error message
@@ -188,13 +129,6 @@ private:
      * @param message Success message to show
      */
     void showSuccess(const std::string& message);
-    
-    /**
-     * @brief Validate user input
-     * @param password_required false when an empty password keeps the current one
-     * @return true if input is valid
-     */
-    bool validateInput(bool password_required);
     
     /**
      * @brief Generate random password

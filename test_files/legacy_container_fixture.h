@@ -1,12 +1,13 @@
 #pragma once
 
-// Independent writer for the scrypt N=32768 containers (PQCENC02, PQCDB002 and
-// PQCBKP01). The application only reads them, so migration tests build them here.
+// Independent writer for containers that the application only reads: PQCENC02,
+// PQCDB002 and PQCBKP01 (scrypt N=32768), PQCDB003 and PQCBKP02 (N=131072).
 
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,6 +16,19 @@
 #include <openssl/rand.h>
 
 namespace LegacyFixture {
+
+// Record fields of content versions 1.0 to 3.0, which were keyed by username.
+using Fields = std::map<std::string, std::string>;
+
+inline Fields OlderRecord(const std::string& username, const std::string& website) {
+    return {{"username", username}, {"email", username + "@example.test"},
+            {"website", website}, {"encrypted_password", "verifier-" + username},
+            {"salt", "salt-" + username}, {"created_at", "100"}, {"last_login", "200"}};
+}
+
+inline std::vector<std::uint8_t> Bytes(const std::string& text) {
+    return {text.begin(), text.end()};
+}
 
 inline void AppendBe(std::vector<std::uint8_t>& output, std::uint64_t value, int bytes) {
     for (int shift = (bytes - 1) * 8; shift >= 0; shift -= 8) {
@@ -51,20 +65,21 @@ inline std::uint64_t ScryptN(const std::filesystem::path& path) {
 
 inline bool WriteContainer(const std::filesystem::path& path, const std::string& magic,
                            std::uint32_t version, const std::string& password,
-                           const std::vector<std::uint8_t>& plaintext) {
+                           const std::vector<std::uint8_t>& plaintext,
+                           std::uint64_t n = 32768) {
     std::vector<std::uint8_t> salt(32);
     std::vector<std::uint8_t> nonce(12);
     std::vector<std::uint8_t> key(32);
     if (RAND_bytes(salt.data(), 32) != 1 || RAND_bytes(nonce.data(), 12) != 1 ||
-        EVP_PBE_scrypt(password.data(), password.size(), salt.data(), salt.size(), 32768, 8,
-                       1, 64ULL * 1024 * 1024, key.data(), key.size()) != 1) {
+        EVP_PBE_scrypt(password.data(), password.size(), salt.data(), salt.size(), n, 8,
+                       1, 256ULL * 1024 * 1024, key.data(), key.size()) != 1) {
         return false;
     }
 
     std::vector<std::uint8_t> output(magic.begin(), magic.end());
     AppendBe(output, version, 4);
     AppendBe(output, 1, 4);
-    AppendBe(output, 32768, 8);
+    AppendBe(output, n, 8);
     AppendBe(output, 8, 4);
     AppendBe(output, 1, 4);
     AppendBe(output, salt.size(), 4);

@@ -7,7 +7,7 @@ Implementat și verificat la 8 august 2026.
 Schimbarea parolei coordonează într-o singură tranzacție logică:
 
 - fișierul V4 al utilizatorului;
-- baza de date `PQCDB003`;
+- baza de date `PQCDB004`;
 - toate arhivele `PQCENC03` ale utilizatorului.
 
 ## Flux
