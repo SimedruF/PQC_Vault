@@ -46,3 +46,7 @@ config/settings.conf
 *.pqc
 *.key
 *.pem
+
+AGENTS.md
+CLAUDE.md
+TODO.md
