@@ -96,6 +96,27 @@ Linux users:
   - Make sure liboqs is installed in a standard location")
 endif()
 
+# zstd compresses the files of an archive. vcpkg and recent packages ship a CMake
+# configuration; elsewhere the header and the library are enough.
+find_package(zstd CONFIG QUIET)
+if(TARGET zstd::libzstd_static AND NOT TARGET zstd::libzstd_shared)
+    set(ZSTD_TARGET zstd::libzstd_static)
+elseif(TARGET zstd::libzstd_shared)
+    set(ZSTD_TARGET zstd::libzstd_shared)
+else()
+    find_path(ZSTD_INCLUDE_DIR zstd.h)
+    find_library(ZSTD_LIBRARY NAMES zstd zstd_static)
+    if(NOT ZSTD_INCLUDE_DIR OR NOT ZSTD_LIBRARY)
+        message(FATAL_ERROR "zstd not found. On Debian or Ubuntu install libzstd-dev; "
+                            "with vcpkg install zstd.")
+    endif()
+    add_library(pqcwallet_zstd UNKNOWN IMPORTED)
+    set_target_properties(pqcwallet_zstd PROPERTIES
+        IMPORTED_LOCATION "${ZSTD_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${ZSTD_INCLUDE_DIR}")
+    set(ZSTD_TARGET pqcwallet_zstd)
+endif()
+
 # Dear ImGui files
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/imgui)
 set(IMGUI_SOURCES
@@ -121,6 +142,16 @@ target_include_directories(weborigin PUBLIC src)
 target_include_directories(weborigin SYSTEM PRIVATE third_party/ada)
 if(WIN32)
     target_compile_options(weborigin PRIVATE /W3 /utf-8)
+endif()
+
+# Contents of an archive. zstd stays inside ArchiveContent.cpp.
+add_library(archivecontent STATIC src/ArchiveContent.cpp src/PathSecurity.cpp)
+target_include_directories(archivecontent PUBLIC src)
+target_link_libraries(archivecontent PUBLIC OpenSSL::Crypto Threads::Threads PRIVATE ${ZSTD_TARGET})
+if(UNIX)
+    target_compile_options(archivecontent PRIVATE -Wall -Wextra)
+elseif(WIN32)
+    target_compile_options(archivecontent PRIVATE /W3 /utf-8)
 endif()
 
 add_library(systemlock STATIC src/AutoLock.cpp src/SystemLockMonitor.cpp)
@@ -198,6 +229,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # Link libraries
 target_link_libraries(${PROJECT_NAME} 
     weborigin
+    archivecontent
     systemlock
     browserprotocol
     Threads::Threads
@@ -275,7 +307,7 @@ if(BUILD_TESTING)
     )
 
     target_include_directories(crypto_archive_security_test PRIVATE src)
-    target_link_libraries(crypto_archive_security_test PRIVATE OpenSSL::Crypto)
+    target_link_libraries(crypto_archive_security_test PRIVATE archivecontent OpenSSL::Crypto)
 
     if(UNIX)
         target_compile_options(crypto_archive_security_test PRIVATE -Wall -Wextra)
@@ -315,7 +347,7 @@ if(BUILD_TESTING)
     )
 
     target_include_directories(password_manager_gcm_test PRIVATE src ${OQS_INCLUDE_DIRS})
-    target_link_libraries(password_manager_gcm_test PRIVATE weborigin ${OQS_LIBRARIES} OpenSSL::Crypto)
+    target_link_libraries(password_manager_gcm_test PRIVATE archivecontent weborigin ${OQS_LIBRARIES} OpenSSL::Crypto)
 
     if(UNIX)
         target_compile_options(password_manager_gcm_test PRIVATE -Wall -Wextra)
@@ -367,7 +399,7 @@ if(BUILD_TESTING)
     )
 
     target_include_directories(master_password_transaction_test PRIVATE src ${OQS_INCLUDE_DIRS})
-    target_link_libraries(master_password_transaction_test PRIVATE
+    target_link_libraries(master_password_transaction_test PRIVATE archivecontent
         weborigin
         ${OQS_LIBRARIES}
         OpenSSL::Crypto
@@ -408,7 +440,7 @@ if(BUILD_TESTING)
     )
 
     target_include_directories(path_validation_security_test PRIVATE src)
-    target_link_libraries(path_validation_security_test PRIVATE OpenSSL::Crypto)
+    target_link_libraries(path_validation_security_test PRIVATE archivecontent OpenSSL::Crypto)
 
     if(UNIX)
         target_compile_options(path_validation_security_test PRIVATE -Wall -Wextra)
@@ -427,7 +459,7 @@ if(BUILD_TESTING)
     )
 
     target_include_directories(archive_transaction_test PRIVATE src)
-    target_link_libraries(archive_transaction_test PRIVATE OpenSSL::Crypto Threads::Threads)
+    target_link_libraries(archive_transaction_test PRIVATE archivecontent OpenSSL::Crypto Threads::Threads)
 
     if(UNIX)
         target_compile_options(archive_transaction_test PRIVATE -Wall -Wextra)
@@ -459,7 +491,7 @@ if(BUILD_TESTING)
         src/CryptoArchive.cpp
     )
     target_include_directories(archive_boundary_security_test PRIVATE src)
-    target_link_libraries(archive_boundary_security_test PRIVATE OpenSSL::Crypto Threads::Threads)
+    target_link_libraries(archive_boundary_security_test PRIVATE archivecontent OpenSSL::Crypto Threads::Threads)
 
     if(UNIX)
         target_compile_options(archive_boundary_security_test PRIVATE -Wall -Wextra)
@@ -468,6 +500,24 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME archive_boundary_security COMMAND archive_boundary_security_test)
+
+    add_executable(archive_compression_test
+        test_files/archive_compression_test.cpp
+        src/AtomicFile.cpp
+        src/FormatValidation.cpp
+        src/PathSecurity.cpp
+        src/CryptoArchive.cpp
+    )
+    target_include_directories(archive_compression_test PRIVATE src)
+    target_link_libraries(archive_compression_test PRIVATE archivecontent OpenSSL::Crypto Threads::Threads)
+
+    if(UNIX)
+        target_compile_options(archive_compression_test PRIVATE -Wall -Wextra)
+    elseif(WIN32)
+        target_compile_options(archive_compression_test PRIVATE /W3 /utf-8)
+    endif()
+
+    add_test(NAME archive_compression COMMAND archive_compression_test)
 
     add_executable(session_lock_test
         test_files/session_lock_test.cpp
@@ -592,6 +642,19 @@ if(PQCWALLET_BUILD_FUZZERS)
         -fno-omit-frame-pointer
     )
     target_link_options(format_parser_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+
+    add_executable(archive_content_fuzz
+        fuzz/archive_content_fuzz.cpp
+        src/ArchiveContent.cpp
+        src/PathSecurity.cpp
+    )
+    target_include_directories(archive_content_fuzz PRIVATE src)
+    target_link_libraries(archive_content_fuzz PRIVATE OpenSSL::Crypto ${ZSTD_TARGET})
+    target_compile_options(archive_content_fuzz PRIVATE
+        -fsanitize=fuzzer,address,undefined
+        -fno-omit-frame-pointer
+    )
+    target_link_options(archive_content_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
 
     add_executable(browser_protocol_fuzz
         fuzz/browser_protocol_fuzz.cpp

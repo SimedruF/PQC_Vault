@@ -117,7 +117,7 @@ Testul `database_backup_security_test` verifică:
 ## Limită de scop
 
 Backup-ul acoperă baza de credențiale administrată de `EncryptedDatabase`. Nu
-include fișierul de autentificare al utilizatorului și nici arhivele `PQCENC03`.
+include fișierul de autentificare al utilizatorului și nici arhivele `PQCENC04`.
 Un pachet complet al contului poate fi adăugat ulterior peste același model de
 container și tranzacție multi-fișier.
 

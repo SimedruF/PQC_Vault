@@ -150,7 +150,7 @@ int main() {
                           "add and persist payload");
 
         const fs::path archivePath = testRoot / "archives/alice_secure.enc";
-        success &= Expect(HasMagic(archivePath, "PQCENC03"), "write PQCENC03 header");
+        success &= Expect(HasMagic(archivePath, "PQCENC04"), "write PQCENC04 header");
 
         const std::vector<uint8_t> firstEncryption = ReadAll(archivePath);
         AtomicFile::Testing::FailNextWriteBeforeReplace();
@@ -189,7 +189,7 @@ int main() {
         CryptoArchive legacyReader("bob", "legacy");
         success &= Expect(legacyReader.LoadArchive(password), "load legacy PQCENC01 archive");
         success &= Expect(legacyReader.SaveArchive(), "migrate legacy archive on save");
-        success &= Expect(HasMagic(legacyPath, "PQCENC03"), "rewrite legacy archive as PQCENC03");
+        success &= Expect(HasMagic(legacyPath, "PQCENC04"), "rewrite legacy archive as PQCENC04");
 
         // Extraction never replaces an existing file without an explicit request
         const fs::path outputPath = testRoot / "existing.bin";
@@ -207,7 +207,7 @@ int main() {
                           ReadAll(outputPath) == expectedPayload,
                           "replace the destination after confirmation");
 
-        // Automatic PQCENC02 -> PQCENC03 migration
+        // Automatic PQCENC02 -> PQCENC04 migration
         const fs::path v2Path = testRoot / "archives/dave_v2.enc";
         success &= Expect(LegacyFixture::WriteContainer(
                               v2Path, "PQCENC02", 2, password,
@@ -242,24 +242,24 @@ int main() {
 
         CryptoArchive v2Migrated("dave", "v2");
         success &= Expect(v2Migrated.LoadArchive(password) &&
-                          HasMagic(v2Path, "PQCENC03") &&
+                          HasMagic(v2Path, "PQCENC04") &&
                           LegacyFixture::ScryptN(v2Path) == 131072,
-                          "migrate PQCENC02 to PQCENC03 with the current scrypt cost");
-        const std::vector<uint8_t> v3Bytes = ReadAll(v2Path);
-        CryptoArchive v3Reader("dave", "v2");
-        success &= Expect(v3Reader.LoadArchive(password) &&
-                          v3Reader.GetFileData("payload.bin") == expectedPayload &&
-                          v3Reader.VerifyIntegrity() && ReadAll(v2Path) == v3Bytes,
+                          "migrate PQCENC02 to PQCENC04 with the current scrypt cost");
+        const std::vector<uint8_t> v4Bytes = ReadAll(v2Path);
+        CryptoArchive v4Reader("dave", "v2");
+        success &= Expect(v4Reader.LoadArchive(password) &&
+                          v4Reader.GetFileData("payload.bin") == expectedPayload &&
+                          v4Reader.VerifyIntegrity() && ReadAll(v2Path) == v4Bytes,
                           "migrated archive keeps its contents and is not rewritten again");
         success &= Expect(v2Migrated.AddFile(payloadPath.string(), "second.bin"),
                           "migrated instance can keep saving");
 
-        auto downgraded = v3Bytes;
+        auto downgraded = v4Bytes;
         std::copy_n("PQCENC02", 8, downgraded.begin());
-        success &= Expect(LegacyFixture::Write(v2TamperedPath, downgraded), "relabel PQCENC03");
+        success &= Expect(LegacyFixture::Write(v2TamperedPath, downgraded), "relabel PQCENC04");
         CryptoArchive relabeled("dave", "tampered");
         success &= Expect(!relabeled.LoadArchive(password),
-                          "reject PQCENC03 relabeled as an older version");
+                          "reject PQCENC04 relabeled as an older version");
 
         CryptoArchive renameSource("carol", "photos");
         success &= Expect(renameSource.InitializeArchive(password), "create archive for rename");

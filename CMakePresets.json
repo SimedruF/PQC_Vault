@@ -64,7 +64,7 @@
     {
       "name": "linux-fuzz",
       "configurePreset": "linux-fuzz",
-      "targets": ["format_parser_fuzz", "browser_protocol_fuzz", "csv_import_fuzz"],
+      "targets": ["format_parser_fuzz", "browser_protocol_fuzz", "csv_import_fuzz", "archive_content_fuzz"],
       "jobs": 2
     }
   ],

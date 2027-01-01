@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libssl-dev libglfw3-dev libgl1-mesa-dev libdbus-1-dev
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libssl-dev libglfw3-dev libgl1-mesa-dev libdbus-1-dev libzstd-dev
       - name: Fetch pinned liboqs
         shell: bash
         run: |
@@ -90,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang ninja-build libssl-dev libglfw3-dev libgl1-mesa-dev libdbus-1-dev
+        run: sudo apt-get update && sudo apt-get install -y clang ninja-build libssl-dev libglfw3-dev libgl1-mesa-dev libdbus-1-dev libzstd-dev
       - name: Fetch pinned liboqs
         shell: bash
         run: |
@@ -109,7 +109,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DBUILD_TESTING=OFF \
             -DPQCWALLET_BUILD_FUZZERS=ON
-          cmake --build build/fuzz --target format_parser_fuzz browser_protocol_fuzz csv_import_fuzz --parallel 2
+          cmake --build build/fuzz --target format_parser_fuzz browser_protocol_fuzz csv_import_fuzz archive_content_fuzz --parallel 2
       - name: Run bounded fuzzing campaign
         run: |
           mkdir -p build/fuzz-corpus
@@ -121,6 +121,9 @@ jobs:
           mkdir -p build/fuzz-csv-corpus
           cp -R fuzz/csv_corpus/. build/fuzz-csv-corpus/
           build/fuzz/csv_import_fuzz build/fuzz-csv-corpus -runs=100000 -max_len=65536 -timeout=10
+          mkdir -p build/fuzz-archive-corpus
+          cp -R fuzz/archive_corpus/. build/fuzz-archive-corpus/
+          build/fuzz/archive_content_fuzz build/fuzz-archive-corpus -runs=300000 -max_len=65536 -timeout=10
 
   windows-build-and-atomic-write:
     name: Windows Release and atomic replacement
@@ -129,7 +132,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install vcpkg dependencies
         shell: pwsh
-        run: vcpkg install openssl:x64-windows-static glfw3:x64-windows-static
+        run: vcpkg install openssl:x64-windows-static glfw3:x64-windows-static zstd:x64-windows-static
       - name: Fetch pinned liboqs
         shell: bash
         run: |

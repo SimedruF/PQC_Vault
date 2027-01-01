@@ -1,6 +1,8 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <functional>
+#include <future>
 #include <memory>
 #include <imgui.h>
 #include "CryptoArchive.h"
@@ -32,6 +34,9 @@ public:
     
     // Check if archive is loaded
     bool IsLoaded() const;
+
+    // True while a long change is running; the archive must then be left alone.
+    bool IsBusy() const;
     std::string GetArchiveName() const;
     
     // Show/hide window
@@ -56,6 +61,17 @@ private:
 
     std::string m_username;
     std::unique_ptr<CryptoArchive> m_archive;
+
+    // A long change of the archive. Until it ends, only its thread uses m_archive.
+    struct Job {
+        std::string title;
+        ArchiveContent::Progress progress;
+        std::function<void(ArchiveContent::Progress&)> work;
+        std::function<void()> finish;  // Runs on the interface thread
+        std::future<void> result;
+    };
+    std::unique_ptr<Job> m_job;
+
     bool m_isVisible;
     bool m_isLoaded;
     
@@ -69,6 +85,9 @@ private:
     bool m_showExtractDialog;
     bool m_showFileViewer;
     bool m_showArchiveStats;
+    bool m_showCompression = false;
+    int m_compressionChoice = 0;
+    bool m_compressExistingFiles = false;
     bool m_showResetConfirmation;
     bool m_showReloadConfirmation;
     bool m_openRemoveConfirmation;
@@ -98,7 +117,15 @@ private:
     void ShowExtractDialog();
     void ShowFileViewer();
     void ShowArchiveStats();
+    void ShowCompressionDialog();
     void HandleDragDrop();
+
+    void StartJob(const std::string& title,
+                  std::function<void(ArchiveContent::Progress&)> work,
+                  std::function<void()> finish);
+    void DrawJob();
+    void FinishAdding(const std::string& firstName, std::size_t added, std::size_t skipped,
+                      const std::string& failure);
 
     
     // Utility functions

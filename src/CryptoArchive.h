@@ -4,19 +4,13 @@
 #include <map>
 #include <memory>
 #include <cstdint>
+#include "ArchiveContent.h"
 #include "SecureMemory.h"
-
-struct FileEntry {
-    std::string name;
-    std::string path;
-    std::vector<uint8_t> data;
-    size_t size;
-    std::string timestamp;
-    std::string hash;
-};
 
 class CryptoArchive {
 public:
+    using Compression = ArchiveContent::Compression;
+
     CryptoArchive(const std::string& username, const std::string& archiveName = "img");
     ~CryptoArchive();
     
@@ -35,8 +29,8 @@ public:
     // Initialize archive for user
     bool InitializeArchive(const std::string& password);
     
-    // Load existing archive. After successful authentication a PQCENC02 file is
-    // rewritten as PQCENC03 unless migrate is false; a failed migration keeps the
+    // Load existing archive. After successful authentication a PQCENC02 or
+    // PQCENC03 file is compressed and rewritten as PQCENC04 unless migrate is false; a failed migration keeps the
     // old file and does not fail the load.
     bool LoadArchive(const std::string& password, bool migrate = true);
 
@@ -52,8 +46,17 @@ public:
     // Get current archive name
     std::string GetArchiveName() const;
     
-    // Add file to archive
-    bool AddFile(const std::string& filePath, const std::string& name = "");
+    // Add file to archive. Progress may be watched and cancelled from another thread.
+    bool AddFile(const std::string& filePath, const std::string& name = "",
+                 ArchiveContent::Progress* progress = nullptr);
+
+    // How files added from now on are compressed; kept inside the encrypted archive.
+    Compression GetCompression() const;
+
+    // Saves the setting and, with repackFiles, applies it to the files already stored.
+    // On failure or cancellation both the disk and memory keep the previous state.
+    bool SetCompression(Compression compression, bool repackFiles,
+                        ArchiveContent::Progress* progress = nullptr);
     
     // Extract file from archive. An existing destination is kept unless overwrite
     // is set; destinationExists reports that this was the reason for the failure.
@@ -75,7 +78,8 @@ public:
     // Get archive statistics
     struct ArchiveStats {
         size_t totalFiles;
-        size_t totalSize;
+        size_t totalSize;   // Original size of the files
+        size_t storedSize;  // Size after compression
         std::string lastModified;
     };
     ArchiveStats GetStats() const;
@@ -124,13 +128,13 @@ private:
     bool m_isLoaded;
     
     // Archive content
-    std::map<std::string, FileEntry> m_files;
-    
+    ArchiveContent::Contents m_contents;
 
-    
+    enum class StoredFormat { Current, Authenticated, Unauthenticated };
+
     // Decrypt archive data
     std::vector<uint8_t> DecryptArchiveData(const std::string& password,
-                                            bool* needsMigration = nullptr,
+                                            StoredFormat* format = nullptr,
                                             std::string* diskRevision = nullptr) const;
     
     bool ReadArchive(const std::string& password, bool& needsMigration);
@@ -139,14 +143,13 @@ private:
     // comparing the new container before it replaces the current file.
     bool PersistArchive(bool verifyBeforeWrite);
 
-    // Serialize archive to binary
-    std::vector<uint8_t> SerializeArchive() const;
+    static bool ParseContents(const std::vector<uint8_t>& plaintext, StoredFormat format,
+                              ArchiveContent::Contents& contents);
+
+    bool RepackAndSave(Compression compression, ArchiveContent::Progress* progress);
 
     bool BuildEncryptedArchive(const std::string& password,
                                std::vector<uint8_t>& output) const;
-    
-    // Deserialize archive from binary
-    bool DeserializeArchive(const std::vector<uint8_t>& data);
     
     // Calculate file hash
     std::string CalculateFileHash(const std::vector<uint8_t>& data) const;

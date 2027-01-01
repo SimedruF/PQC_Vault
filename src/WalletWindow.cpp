@@ -1399,6 +1399,8 @@ void WalletWindow::ShowChangePasswordDialog() {
                 changePasswordError = "New password must be at least 8 characters.";
             } else if (!userPassword.equals(oldPassword.get())) {
                 changePasswordError = "Current password is incorrect.";
+            } else if (archiveWindow && archiveWindow->IsBusy()) {
+                changePasswordError = "Wait until the archive has been saved.";
             } else {
                 PasswordManager pm;
                 if (pm.ChangeMasterPassword(currentUser, oldPassword.get(),

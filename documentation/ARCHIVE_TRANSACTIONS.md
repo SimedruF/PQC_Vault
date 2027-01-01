@@ -35,6 +35,8 @@ o cursă în care două procese ar putea bloca inode-uri diferite.
 - Ștergere: nodul scos din map este păstrat până după commit.
 - Reparare: dimensiunile și hash-urile anterioare sunt înregistrate într-un
   jurnal undo; intrările eliminate nu sunt curățate până la commit.
+- Compresie: setarea și fișierele anterioare revin dacă salvarea eșuează sau este
+  anulată; fișierele noi sunt pregătite separat.
 - Resetare și schimbarea parolei arhivei păstrează, de asemenea, starea veche
   până la salvarea reușită.
 

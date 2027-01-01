@@ -14,8 +14,9 @@ Dear ImGui, GLFW, and OpenGL. Cryptographic operations use OpenSSL and liboqs.
   HKDF-SHA256, and AES-256-GCM with independent 96-bit nonces.
 - The portable user format is currently version 6. Authenticated legacy formats
   are migrated to the current ML-KEM format after a successful login.
-- Archive format version 3 uses scrypt and AES-256-GCM with authenticated,
-  versioned metadata.
+- Archive format version 4 uses scrypt and AES-256-GCM with authenticated,
+  versioned metadata. Files can be compressed with Zstandard before encryption, which
+  lets the archive size hint at their contents; every archive has its own setting.
 - Encrypted database format version 5 and backup format version 3 use scrypt and
   AES-256-GCM. Older archives and databases are migrated after successful
   authentication; version 1 backups remain restorable. Older application versions
@@ -41,6 +42,7 @@ used for archives and databases.
 - automatic lock after inactivity, with the screen, and before a suspend;
 - authenticated encrypted archives;
 - archive creation, extraction, and drag-and-drop input;
+- compression chosen for each archive: off, fast (default), or maximum;
 - configurable themes and local fonts;
 - Linux and Windows build coverage;
 - security tests, ASan/UBSan presets, and a bounded libFuzzer target.
@@ -64,6 +66,7 @@ Required:
 - CMake 3.16 or newer (3.21 or newer for the included presets);
 - a C++17 compiler;
 - OpenSSL;
+- Zstandard (libzstd) 1.4 or newer;
 - GLFW and OpenGL development packages;
 - optional on Linux: libdbus, to lock with the screen and before a suspend;
 - liboqs with ML-KEM-768 enabled.
@@ -78,7 +81,7 @@ On Ubuntu or Debian, install the system dependencies with:
 sudo apt-get update
 sudo apt-get install -y \
   build-essential cmake ninja-build git \
-  libssl-dev libglfw3-dev libgl1-mesa-dev libdbus-1-dev
+  libssl-dev libglfw3-dev libgl1-mesa-dev libdbus-1-dev libzstd-dev
 ```
 
 ## Build on Linux

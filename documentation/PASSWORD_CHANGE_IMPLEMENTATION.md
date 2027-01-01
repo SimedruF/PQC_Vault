@@ -8,7 +8,7 @@ Schimbarea parolei coordonează într-o singură tranzacție logică:
 
 - fișierul V4 al utilizatorului;
 - baza de date `PQCDB005`;
-- toate arhivele `PQCENC03` ale utilizatorului.
+- toate arhivele `PQCENC04` ale utilizatorului.
 
 ## Flux
 

@@ -139,11 +139,11 @@ atomică. Nu este necesar un instrument separat.
 | Componentă | Format | Construcție |
 |---|---|---|
 | Cont utilizator | V6, `PQCUSR06` | scrypt + HKDF → AES-256-GCM; ML-KEM-768 + HKDF → AES-256-GCM |
-| Arhive | `PQCENC03` | scrypt → AES-256-GCM |
+| Arhive | [`PQCENC04`](ARCHIVE_FORMAT_V4.md) | zstd opțional, apoi scrypt → AES-256-GCM |
 | Bază de date | `PQCDB005` | scrypt → AES-256-GCM |
 | Backup | `PQCBKP03` | scrypt → AES-256-GCM |
 
-`PQCENC02` și `PQCDB002` sunt citite și rescrise automat în formatul nou după
+`PQCENC02`, `PQCENC03` și `PQCDB002` sunt citite și rescrise automat în formatul nou după
 autentificare: noul container este decriptat și comparat înainte să îl
 înlocuiască atomic pe cel vechi. `PQCBKP01` rămâne restaurabil, dar fișierul de
 backup nu este modificat. `PQCENC01` nu are autentificare, deci migrează numai la

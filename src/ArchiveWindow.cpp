@@ -5,6 +5,7 @@
 #include <imgui.h>
 #include "ImGuiFileDialogConfig.h" // Include custom configuration first
 #include "ImGuiFileDialog.h"
+#include <chrono>
 #include <iostream>
 #include <filesystem>
 #include <algorithm>
@@ -46,6 +47,12 @@ ArchiveWindow::ArchiveWindow(const std::string& username)
 }
 
 ArchiveWindow::~ArchiveWindow() {
+    if (m_job) {
+        m_job->progress.cancelled = true;
+        if (m_job->result.valid()) {
+            m_job->result.wait();
+        }
+    }
     ResetPreview();
     for (auto& entry : m_fileList) {
         SecureMemory::Cleanse(entry.data);
@@ -75,6 +82,14 @@ void ArchiveWindow::Render() {
         return;
     }
     
+    if (m_job) {
+        FileDropQueue::Clear();
+        DrawJob();
+        ImGui::End();
+        m_isVisible = true;  // The window stays until the work ends or is cancelled.
+        return;
+    }
+
     const auto saveArchive = [this]() {
         if (m_archive->SaveArchive()) {
             SetStatusMessage("Archive saved successfully!");
@@ -159,6 +174,10 @@ void ArchiveWindow::Render() {
                 m_showResetConfirmation = true;
             }
             
+            if (ImGui::MenuItem("Compression...")) {
+                m_showCompression = true;
+            }
+
             if (ImGui::MenuItem("Repair Archive")) {
                 if (m_archive->RepairArchive()) {
                     SetStatusMessage("Archive repaired successfully!");
@@ -328,6 +347,10 @@ void ArchiveWindow::Render() {
     const bool refreshRequested = settings.IconButton(
         "Refresh", Settings::UiIcon::Archive,
         Settings::ButtonVariant::Ghost, 100.0f);
+    ImGui::SameLine();
+    if (settings.Button("Compression", Settings::ButtonVariant::Ghost, 110.0f)) {
+        m_showCompression = true;
+    }
 
     const auto stats = m_archive->GetStats();
     const std::string selectionText = hasSelectedFile
@@ -488,6 +511,10 @@ void ArchiveWindow::Render() {
 
     if (m_showArchiveStats) {
         ShowArchiveStats();
+    }
+
+    if (m_showCompression) {
+        ShowCompressionDialog();
     }
     
     ImGui::End();
@@ -738,17 +765,35 @@ void ArchiveWindow::ShowAddFileDialog() {
                 m_addFileError = "Select a source file.";
             } else if (!std::filesystem::is_regular_file(filePath, fileError) || fileError) {
                 m_addFileError = "The selected path is not a readable regular file.";
-            } else if (!m_archive->AddFile(filePath, fileName)) {
-                m_addFileError =
-                    "The file could not be added. Check its name, size, and whether it already exists.";
             } else {
-                RefreshFileList();
-                SetStatusMessage("File added successfully.");
-                m_showAddFileDialog = false;
                 m_addFileError.clear();
-                memset(m_filePathBuffer, 0, sizeof(m_filePathBuffer));
-                memset(m_fileNameBuffer, 0, sizeof(m_fileNameBuffer));
+                m_showAddFileDialog = false;
                 ImGui::CloseCurrentPopup();
+                const auto added = std::make_shared<bool>(false);
+                const auto stopped = std::make_shared<bool>(false);
+                StartJob(
+                    "Adding file",
+                    [this, filePath, fileName, added, stopped](ArchiveContent::Progress& progress) {
+                        *added = m_archive->AddFile(filePath, fileName, &progress);
+                        *stopped = progress.cancelled;
+                    },
+                    [this, added, stopped] {
+                        if (!*added && *stopped) {
+                            SetStatusMessage("Cancelled. The archive was not changed.", 5.0f);
+                            return;
+                        }
+                        if (!*added) {
+                            // Reopen the dialog with the same values.
+                            m_addFileError = "The file was not added. Check its name, size, "
+                                             "and whether it already exists.";
+                            m_showAddFileDialog = true;
+                            return;
+                        }
+                        RefreshFileList();
+                        SetStatusMessage("File added successfully.");
+                        memset(m_filePathBuffer, 0, sizeof(m_filePathBuffer));
+                        memset(m_fileNameBuffer, 0, sizeof(m_fileNameBuffer));
+                    });
             }
         }
 
@@ -1208,6 +1253,12 @@ void ArchiveWindow::ShowArchiveStats() {
         ImGui::TextDisabled("Last modified");
         ImGui::SameLine(150.0f);
         ImGui::TextUnformatted(stats.lastModified.c_str());
+        ImGui::TextDisabled("Compression");
+        ImGui::SameLine(150.0f);
+        const char* const compressionNames[] = {"Off", "Fast", "Maximum"};
+        ImGui::Text("%s, files stored as %s",
+                    compressionNames[static_cast<int>(m_archive->GetCompression())],
+                    FormatFileSize(stats.storedSize).c_str());
         ImGui::TextDisabled("Protection");
         ImGui::SameLine(150.0f);
         ImGui::TextUnformatted("AES-256-GCM authenticated encryption");
@@ -1265,10 +1316,9 @@ void ArchiveWindow::HandleDragDrop() {
     m_dropFeedbackTime = std::max(0.0f, m_dropFeedbackTime - deltaTime);
 
     const std::vector<FileDropEvent> dropEvents = FileDropQueue::ConsumeAll();
-    std::size_t addedCount = 0;
+    std::vector<std::pair<std::string, std::string>> accepted;  // Path and name
     std::size_t skippedCount = 0;
     std::string firstFailure;
-    std::string firstAddedName;
     std::vector<std::string> knownNames;
     knownNames.reserve(m_fileList.size());
     for (const FileEntry& entry : m_fileList) {
@@ -1330,50 +1380,44 @@ void ArchiveWindow::HandleDragDrop() {
                 continue;
             }
 
-            if (!m_archive || !m_isLoaded ||
-                !m_archive->AddFile(path.u8string(), fileName)) {
-                ++skippedCount;
-                if (firstFailure.empty()) {
-                    firstFailure = "the archive could not store a file";
-                }
-                continue;
-            }
-
-            if (firstAddedName.empty()) {
-                firstAddedName = fileName;
-            }
+            accepted.emplace_back(path.u8string(), fileName);
             knownNames.push_back(fileName);
-            ++addedCount;
         }
     }
 
-    if (addedCount > 0) {
-        RefreshFileList();
-        if (!firstAddedName.empty()) {
-            const auto selected = std::find_if(
-                m_fileList.begin(), m_fileList.end(),
-                [&firstAddedName](const FileEntry& entry) {
-                    return entry.name == firstAddedName;
-                });
-            if (selected != m_fileList.end()) {
-                m_selectedFile = static_cast<int>(
-                    std::distance(m_fileList.begin(), selected));
-            }
-        }
-
-        if (skippedCount == 0) {
-            SetStatusMessage(
-                std::to_string(addedCount) +
-                (addedCount == 1 ? " file added successfully."
-                                 : " files added successfully."));
-        } else {
-            SetStatusMessage(
-                "Added " + std::to_string(addedCount) + ", skipped " +
-                std::to_string(skippedCount) + ": " + firstFailure + ".",
-                5.0f);
-        }
+    if (!accepted.empty() && m_archive && m_isLoaded) {
+        struct Outcome {
+            std::string firstName;
+            std::size_t added = 0;
+            std::size_t skipped = 0;
+            std::string failure;
+        };
+        const auto outcome = std::make_shared<Outcome>();
+        outcome->skipped = skippedCount;
+        outcome->failure = firstFailure;
+        StartJob(
+            accepted.size() == 1 ? "Adding file" : "Adding files",
+            [this, accepted, outcome](ArchiveContent::Progress& progress) {
+                for (const auto& [path, name] : accepted) {
+                    if (!progress.cancelled && m_archive->AddFile(path, name, &progress)) {
+                        if (outcome->added++ == 0) {
+                            outcome->firstName = name;
+                        }
+                        continue;
+                    }
+                    ++outcome->skipped;
+                    if (outcome->failure.empty()) {
+                        outcome->failure = progress.cancelled
+                            ? "cancelled" : "the archive could not store a file";
+                    }
+                }
+            },
+            [this, outcome] {
+                FinishAdding(outcome->firstName, outcome->added, outcome->skipped,
+                             outcome->failure);
+            });
     } else if (skippedCount > 0) {
-        SetStatusMessage("File drop failed: " + firstFailure + ".", 5.0f);
+        FinishAdding({}, 0, skippedCount, firstFailure);
     }
 
     if (m_dropFeedbackTime > 0.0f && m_dropZoneValid) {
@@ -1385,6 +1429,190 @@ void ArchiveWindow::HandleDragDrop() {
             m_dropZoneMin, m_dropZoneMax, ImGui::ColorConvertFloat4ToU32(borderColor),
             Settings::Metrics().frameRounding, 0, 2.0f);
     }
+}
+
+void ArchiveWindow::FinishAdding(const std::string& firstName, std::size_t added,
+                                 std::size_t skipped, const std::string& failure) {
+    if (added == 0) {
+        SetStatusMessage("File drop failed: " + failure + ".", 5.0f);
+        return;
+    }
+    RefreshFileList();
+    const auto selected = std::find_if(
+        m_fileList.begin(), m_fileList.end(),
+        [&firstName](const FileEntry& entry) { return entry.name == firstName; });
+    if (selected != m_fileList.end()) {
+        m_selectedFile = static_cast<int>(std::distance(m_fileList.begin(), selected));
+    }
+    if (skipped == 0) {
+        SetStatusMessage(std::to_string(added) + (added == 1 ? " file added successfully."
+                                                             : " files added successfully."));
+    } else {
+        SetStatusMessage("Added " + std::to_string(added) + ", skipped " +
+                             std::to_string(skipped) + ": " + failure + ".",
+                         5.0f);
+    }
+}
+
+void ArchiveWindow::StartJob(const std::string& title,
+                             std::function<void(ArchiveContent::Progress&)> work,
+                             std::function<void()> finish) {
+    if (m_job) {
+        return;
+    }
+    ResetPreview();
+    m_job = std::make_unique<Job>();
+    m_job->title = title;
+    m_job->work = std::move(work);
+    m_job->finish = std::move(finish);
+}
+
+bool ArchiveWindow::IsBusy() const {
+    return m_job != nullptr;
+}
+
+void ArchiveWindow::DrawJob() {
+    // Started here and not in StartJob(), whose frame may still read the archive.
+    if (!m_job->result.valid()) {
+        try {
+            m_job->result = std::async(std::launch::async, [job = m_job.get()] {
+                try {
+                    job->work(job->progress);
+                } catch (const std::exception& error) {
+                    std::cerr << "Archive operation failed: " << error.what() << std::endl;
+                }
+            });
+        } catch (const std::exception&) {
+            m_job.reset();
+            SetStatusMessage("Failed to start the operation.", 5.0f);
+            return;
+        }
+    }
+    const bool ended =
+        m_job->result.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    Settings& settings = Settings::Instance();
+    if (!ImGui::IsPopupOpen("Working")) {
+        ImGui::OpenPopup("Working");
+    }
+    ImGui::SetNextWindowSize(Settings::DialogSize(440.0f, 250.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("Working", nullptr,
+                               ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        settings.DialogHeader(Settings::UiIcon::Archive, m_job->title.c_str(),
+                              "Your archive changes only at the end.");
+        const std::uint64_t total = m_job->progress.total;
+        const std::uint64_t done = m_job->progress.done;
+        const bool packed = total != 0 && done >= total;
+        const float fraction = total == 0
+            ? 0.0f : static_cast<float>(static_cast<double>(done) / static_cast<double>(total));
+        ImGui::ProgressBar(std::min(fraction, 1.0f), ImVec2(-1.0f, 0.0f),
+                           packed ? "Encrypting and saving" : nullptr);
+        ImGui::Spacing();
+        const bool cancelled = m_job->progress.cancelled;
+        ImGui::BeginDisabled(cancelled || packed);
+        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 120.0f) * 0.5f);
+        if (settings.Button(cancelled ? "Cancelling" : "Cancel",
+                            Settings::ButtonVariant::Ghost, 120.0f)) {
+            m_job->progress.cancelled = true;
+        }
+        ImGui::EndDisabled();
+        if (ended) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    if (ended) {
+        const std::unique_ptr<Job> job = std::move(m_job);
+        job->finish();
+    }
+}
+
+void ArchiveWindow::ShowCompressionDialog() {
+    using Compression = CryptoArchive::Compression;
+    Settings& settings = Settings::Instance();
+    const auto& metrics = Settings::Metrics();
+    if (!ImGui::IsPopupOpen("Archive compression")) {
+        ImGui::OpenPopup("Archive compression");
+        m_compressionChoice = static_cast<int>(m_archive->GetCompression());
+        m_compressExistingFiles = false;
+    }
+    ImGui::SetNextWindowSize(Settings::DialogSize(540.0f, 480.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("Archive compression", &m_showCompression,
+                                ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        return;
+    }
+    settings.DialogHeader(Settings::UiIcon::Archive, m_archive->GetArchiveName().c_str(),
+                          "This setting belongs only to this archive.");
+
+    struct Option {
+        Compression value;
+        const char* name;
+        const char* description;
+    };
+    constexpr Option OPTIONS[] = {
+        {Compression::Off, "Off", "Files keep their size."},
+        {Compression::Fast, "Fast", "Recommended. Barely slower than no compression."},
+        {Compression::Maximum, "Maximum", "Smaller, but large files can take a minute."},
+    };
+    for (const Option& option : OPTIONS) {
+        ImGui::RadioButton(option.name, &m_compressionChoice, static_cast<int>(option.value));
+        ImGui::SameLine(145.0f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", option.description);
+    }
+    ImGui::Spacing();
+
+    const auto stats = m_archive->GetStats();
+    if (stats.totalSize > 0) {
+        ImGui::Text("Files: %s, stored as %s (%d%%)", FormatFileSize(stats.totalSize).c_str(),
+                    FormatFileSize(stats.storedSize).c_str(),
+                    static_cast<int>(100.0 * static_cast<double>(stats.storedSize) /
+                                     static_cast<double>(stats.totalSize) + 0.5));
+        ImGui::Checkbox("Also apply to the files already in this archive",
+                        &m_compressExistingFiles);
+    }
+    ImGui::TextWrapped("Photos, video and ZIP files are already compressed and stay unchanged. "
+                       "The size of the archive can hint at the kind of files inside.");
+
+    const float footerY = ImGui::GetWindowHeight() - metrics.windowPadding -
+                          std::max(metrics.buttonHeight, ImGui::GetFrameHeight());
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), footerY));
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 220.0f - metrics.itemSpacing) * 0.5f);
+    if (settings.Button("Cancel", Settings::ButtonVariant::Ghost, 100.0f)) {
+        m_showCompression = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    const auto choice = static_cast<Compression>(m_compressionChoice);
+    const bool repack = m_compressExistingFiles && stats.totalSize > 0;
+    ImGui::BeginDisabled(choice == m_archive->GetCompression() && !repack);
+    if (settings.Button("Apply", Settings::ButtonVariant::Primary, 120.0f)) {
+        m_showCompression = false;
+        ImGui::CloseCurrentPopup();
+        const auto applied = std::make_shared<bool>(false);
+        const auto stopped = std::make_shared<bool>(false);
+        StartJob(
+            "Changing compression",
+            [this, choice, repack, applied, stopped](ArchiveContent::Progress& progress) {
+                *applied = m_archive->SetCompression(choice, repack, &progress);
+                *stopped = progress.cancelled;
+            },
+            [this, applied, stopped] {
+                if (*applied) {
+                    const auto now = m_archive->GetStats();
+                    SetStatusMessage("Compression changed. Files take " +
+                                     FormatFileSize(now.storedSize) + ".", 5.0f);
+                } else {
+                    SetStatusMessage(*stopped ? "Cancelled. The archive was not changed."
+                                              : "Failed to change the compression.", 5.0f);
+                }
+            });
+    }
+    ImGui::EndDisabled();
+    ImGui::EndPopup();
 }
 
 std::string ArchiveWindow::FormatFileSize(size_t bytes) const {

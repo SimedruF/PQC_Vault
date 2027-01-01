@@ -206,6 +206,7 @@ int main() {
     const Container containers[] = {
         {"PQCENC02", 2, 32768, FormatValidation::ValidateArchiveFile},
         {"PQCENC03", 3, 131072, FormatValidation::ValidateArchiveFile},
+        {"PQCENC04", 4, 131072, FormatValidation::ValidateArchiveFile},
         {"PQCDB002", 2, 32768, FormatValidation::ValidateDatabaseFile},
         {"PQCDB003", 3, 131072, FormatValidation::ValidateDatabaseFile},
         {"PQCDB004", 4, 131072, FormatValidation::ValidateDatabaseFile},

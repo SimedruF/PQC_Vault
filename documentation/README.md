@@ -573,7 +573,7 @@ sudo apt install -y libglfw3-dev
 sudo apt install -y libssl-dev
 
 # Install D-Bus (locks the vault with the screen and before a suspend)
-sudo apt install -y libdbus-1-dev
+sudo apt install -y libdbus-1-dev libzstd-dev
 
 # Install pkg-config (needed by build system)
 sudo apt install -y pkg-config

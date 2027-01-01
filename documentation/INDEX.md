@@ -36,6 +36,7 @@ This folder contains all documentation for the PQCWallet project, organized by c
 - **[DATABASE_CONTENT_V5.md](DATABASE_CONTENT_V5.md)** - Conținutul curent al bazei de credențiale: browsere aprobate și migrare
 - **[DATABASE_CONTENT_V4.md](DATABASE_CONTENT_V4.md)** - Intrările și adresele; conținutul backup-urilor
 - **[DATABASE_CONTENT_V3.md](DATABASE_CONTENT_V3.md)** - Conținutul anterior, citit pentru migrare; parolele recuperabile
+- **[ARCHIVE_FORMAT_V4.md](ARCHIVE_FORMAT_V4.md)** - Formatul arhivelor și compresia
 - **[BROWSER_GUIDE.md](BROWSER_GUIDE.md)** - Ghid: instalare, folosirea cu browserul, riscuri și dezinstalare
 - **[BROWSER_PROTOCOL.md](BROWSER_PROTOCOL.md)** - Protocolul pentru extensia de browser, serverul local și compatibilitatea testată
 - **[browser_bridge/README.md](../browser_bridge/README.md)** - Programul de legătură: instalare și identificatorul extensiei

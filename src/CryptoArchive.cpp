@@ -48,6 +48,8 @@ constexpr ArchiveFormat ARCHIVE_V2 = {
     {'P', 'Q', 'C', 'E', 'N', 'C', '0', '2'}, 2, KdfParams::SCRYPT_LEGACY};
 constexpr ArchiveFormat ARCHIVE_V3 = {
     {'P', 'Q', 'C', 'E', 'N', 'C', '0', '3'}, 3, KdfParams::SCRYPT_CURRENT};
+constexpr ArchiveFormat ARCHIVE_V4 = {
+    {'P', 'Q', 'C', 'E', 'N', 'C', '0', '4'}, 4, KdfParams::SCRYPT_CURRENT};
 constexpr std::array<uint8_t, 8> LEGACY_ARCHIVE_MAGIC = {'P', 'Q', 'C', 'E', 'N', 'C', '0', '1'};
 constexpr size_t KEY_SIZE = KdfParams::KEY_SIZE;
 constexpr size_t SALT_SIZE = KdfParams::SALT_SIZE;
@@ -55,7 +57,7 @@ constexpr size_t NONCE_SIZE = 12;
 constexpr size_t TAG_SIZE = 16;
 constexpr size_t SECURE_FIXED_HEADER_SIZE = 52;
 constexpr uint64_t MAX_ARCHIVE_CONTAINER_SIZE = 1024ULL * 1024ULL * 1024ULL;
-constexpr uint64_t MAX_ARCHIVE_ENTRY_SIZE = 512ULL * 1024ULL * 1024ULL;
+constexpr uint64_t MAX_ARCHIVE_ENTRY_SIZE = ArchiveContent::MAX_FILE_SIZE;
 constexpr auto ARCHIVE_LOCK_TIMEOUT = std::chrono::seconds(5);
 
 using CipherContext = std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)>;
@@ -422,12 +424,12 @@ std::vector<uint8_t> BuildSecureHeader(uint64_t ciphertextSize,
                                        const std::vector<uint8_t>& nonce) {
     std::vector<uint8_t> header;
     header.reserve(SECURE_FIXED_HEADER_SIZE + salt.size() + nonce.size());
-    header.insert(header.end(), ARCHIVE_V3.magic.begin(), ARCHIVE_V3.magic.end());
-    AppendUint32(header, ARCHIVE_V3.version);
+    header.insert(header.end(), ARCHIVE_V4.magic.begin(), ARCHIVE_V4.magic.end());
+    AppendUint32(header, ARCHIVE_V4.version);
     AppendUint32(header, KdfParams::SCRYPT_ID);
-    AppendUint64(header, ARCHIVE_V3.scrypt.n);
-    AppendUint32(header, ARCHIVE_V3.scrypt.r);
-    AppendUint32(header, ARCHIVE_V3.scrypt.p);
+    AppendUint64(header, ARCHIVE_V4.scrypt.n);
+    AppendUint32(header, ARCHIVE_V4.scrypt.r);
+    AppendUint32(header, ARCHIVE_V4.scrypt.p);
     AppendUint32(header, static_cast<uint32_t>(salt.size()));
     AppendUint32(header, static_cast<uint32_t>(nonce.size()));
     AppendUint32(header, static_cast<uint32_t>(TAG_SIZE));
@@ -440,7 +442,8 @@ std::vector<uint8_t> BuildSecureHeader(uint64_t ciphertextSize,
 bool DecryptSecureArchiveBytes(const std::vector<uint8_t>& archiveData,
                                const std::string& password,
                                std::vector<uint8_t>& plaintext) {
-    const ArchiveFormat& format = HasMagic(archiveData, ARCHIVE_V2) ? ARCHIVE_V2 : ARCHIVE_V3;
+    const ArchiveFormat& format = HasMagic(archiveData, ARCHIVE_V2) ? ARCHIVE_V2
+        : HasMagic(archiveData, ARCHIVE_V3) ? ARCHIVE_V3 : ARCHIVE_V4;
     if (password.empty() ||
         archiveData.size() < SECURE_FIXED_HEADER_SIZE + SALT_SIZE + NONCE_SIZE + TAG_SIZE ||
         !HasMagic(archiveData, format)) {
@@ -540,6 +543,7 @@ bool CryptoArchive::InitializeArchive(const std::string& password) {
     
     // Initialize empty archive
     ClearDecryptedData();
+    m_contents.compression = Compression::Fast;
     m_isLoaded = true;
     if (!m_password.assign(password)) {
         m_isLoaded = false;
@@ -563,11 +567,11 @@ bool CryptoArchive::LoadArchive(const std::string& password, bool migrate) {
     }
     // ReadArchive has released the archive lock, which PersistArchive takes again.
     if (migrate && needsMigration) {
-        if (PersistArchive(true)) {
-            std::cout << "Migrated archive from PQCENC02 to PQCENC03" << std::endl;
+        if (RepackAndSave(m_contents.compression, nullptr)) {
+            std::cout << "Migrated archive to PQCENC04" << std::endl;
         } else {
             // The authenticated old file is intact and the next load retries.
-            std::cerr << "Warning: archive loaded, but its migration to PQCENC03 failed"
+            std::cerr << "Warning: archive loaded, but its migration to PQCENC04 failed"
                       << std::endl;
         }
     }
@@ -606,8 +610,9 @@ bool CryptoArchive::ReadArchive(const std::string& password, bool& needsMigratio
     try {
         std::cout << "Decrypting archive data..." << std::endl;
         std::string loadedRevision;
+        StoredFormat format = StoredFormat::Current;
         std::vector<uint8_t> decryptedData =
-            DecryptArchiveData(password, &needsMigration, &loadedRevision);
+            DecryptArchiveData(password, &format, &loadedRevision);
         SecureMemory::ScopedCleanse decryptedDataGuard(decryptedData);
         if (decryptedData.empty()) {
             std::cout << "Failed to decrypt archive for user: " << m_username << std::endl;
@@ -622,7 +627,7 @@ bool CryptoArchive::ReadArchive(const std::string& password, bool& needsMigratio
         m_isLoaded = false;
         
         std::cout << "Deserializing archive data..." << std::endl;
-        if (!DeserializeArchive(decryptedData)) {
+        if (!ParseContents(decryptedData, format, m_contents)) {
             std::cout << "Failed to deserialize archive for user: " << m_username << std::endl;
             std::cout << "---------------------------------\n" << std::endl;
             return false;
@@ -633,23 +638,9 @@ bool CryptoArchive::ReadArchive(const std::string& password, bool& needsMigratio
             return false;
         }
         
-        // Verifică că există cel puțin un fișier în arhivă sau că este o arhivă nouă validă
-        std::cout << "Files in archive after loading: " << m_files.size() << std::endl;
-        
-        // Verifică dacă fișierele încărcate au date valide
-        bool allFilesValid = true;
-        for (const auto& file : m_files) {
-            if (file.second.data.size() != file.second.size) {
-                std::cout << "WARNING: File '" << file.first << "' has size mismatch! " 
-                          << "Reported: " << file.second.size << ", Actual: " << file.second.data.size() << std::endl;
-                allFilesValid = false;
-            }
-        }
-        
-        if (!allFilesValid) {
-            std::cout << "Some files in the archive have invalid data!" << std::endl;
-        }
-        
+        // PQCENC01 has no authentication, so it is rewritten only by an explicit save.
+        needsMigration = format == StoredFormat::Authenticated;
+
         // Setăm arhiva ca încărcată
         m_diskRevision = std::move(loadedRevision);
         m_hasDiskRevision = true;
@@ -695,8 +686,11 @@ bool CryptoArchive::PersistArchive(bool verifyBeforeWrite) {
             return false;
         }
         if (verifyBeforeWrite) {
-            std::vector<uint8_t> expected = SerializeArchive();
+            std::vector<uint8_t> expected;
             SecureMemory::ScopedCleanse expectedGuard(expected);
+            if (!ArchiveContent::Encode(m_contents, expected)) {
+                return false;
+            }
             std::vector<uint8_t> verified;
             SecureMemory::ScopedCleanse verifiedGuard(verified);
             if (!DecryptSecureArchiveBytes(encryptedArchive, m_password.get(), verified) ||
@@ -717,7 +711,7 @@ bool CryptoArchive::PersistArchive(bool verifyBeforeWrite) {
         m_diskRevision = newRevision;
         m_hasDiskRevision = true;
 
-        std::cout << "Archive saved as PQCENC03 (scrypt + AES-256-GCM): "
+        std::cout << "Archive saved as PQCENC04 (scrypt + AES-256-GCM): "
                   << m_archivePath << std::endl;
         return true;
     } catch (const std::exception& e) {
@@ -732,18 +726,11 @@ bool CryptoArchive::BuildEncryptedArchive(const std::string& password,
         std::cerr << "Cannot encrypt an archive without a password" << std::endl;
         return false;
     }
-    for (const auto& file : m_files) {
-        if (!PathSecurity::ValidateStoredFilename(file.first) ||
-            file.first != file.second.name ||
-            file.second.size != file.second.data.size()) {
-            std::cerr << "Cannot save archive: size mismatch for " << file.first << std::endl;
-            return false;
-        }
-    }
-
-    std::vector<uint8_t> serializedData = SerializeArchive();
+    std::vector<uint8_t> serializedData;
     SecureMemory::ScopedCleanse serializedDataGuard(serializedData);
-    if (serializedData.empty()) {
+    if (!ArchiveContent::Encode(m_contents, serializedData)) {
+        std::cerr << "Cannot save archive: too many files, or more than 1 GiB in total"
+                  << std::endl;
         return false;
     }
 
@@ -756,7 +743,7 @@ bool CryptoArchive::BuildEncryptedArchive(const std::string& password,
 
     std::vector<uint8_t> key;
     SecureMemory::ScopedCleanse keyGuard(key);
-    if (!ScryptKdf::DeriveKey(password, salt, ARCHIVE_V3.scrypt, key)) {
+    if (!ScryptKdf::DeriveKey(password, salt, ARCHIVE_V4.scrypt, key)) {
         return false;
     }
 
@@ -778,7 +765,8 @@ bool CryptoArchive::BuildEncryptedArchive(const std::string& password,
     return true;
 }
 
-bool CryptoArchive::AddFile(const std::string& filePath, const std::string& name) {
+bool CryptoArchive::AddFile(const std::string& filePath, const std::string& name,
+                            ArchiveContent::Progress* progress) {
     std::cout << "---------- CRYPTO ARCHIVE ADD FILE ----------" << std::endl;
     std::cout << "AddFile called with path: '" << filePath << "'" << std::endl;
     std::cout << "Display name: '" << name << "'" << std::endl;
@@ -797,10 +785,10 @@ bool CryptoArchive::AddFile(const std::string& filePath, const std::string& name
     
     // Print diagnostics about the archive state before adding
     std::cout << "Current archive state:" << std::endl;
-    std::cout << "Files in archive: " << m_files.size() << std::endl;
+    std::cout << "Files in archive: " << m_contents.files.size() << std::endl;
     
     try {
-        for (const auto& existing : m_files) {
+        for (const auto& existing : m_contents.files) {
             if (existing.first != entryName &&
                 PathSecurity::NamesCollide(existing.first, entryName)) {
                 std::cout << "A file with an equivalent name already exists" << std::endl;
@@ -867,23 +855,28 @@ bool CryptoArchive::AddFile(const std::string& filePath, const std::string& name
         FileEntry entry;
         entry.name = entryName;
         entry.path = filePath;
-        entry.size = fileSize;
         entry.timestamp = GetCurrentTimestamp();
         entry.hash = CalculateFileHash(fileData);
-        entry.data = std::move(fileData);
+        if (progress != nullptr) {
+            progress->total += fileSize;
+        }
+        if (!ArchiveContent::Pack(fileData, m_contents.compression, entry, progress)) {
+            std::cout << "Adding the file was cancelled" << std::endl;
+            return false;
+        }
         std::cout << "Entry created with name: " << entry.name << std::endl;
         
         // Keep a replaced entry until the new archive has been committed so a
         // failed write can restore the exact in-memory state as well.
-        auto previousEntry = m_files.extract(entryName);
-        m_files[entryName] = std::move(entry);
+        auto previousEntry = m_contents.files.extract(entryName);
+        m_contents.files[entryName] = std::move(entry);
         
         std::cout << "Added file to archive: " << entryName << " (" << fileSize << " bytes)" << std::endl;
-        std::cout << "Files in archive after adding: " << m_files.size() << std::endl;
+        std::cout << "Files in archive after adding: " << m_contents.files.size() << std::endl;
         
         // Verify addition was successful
-        auto verifyIt = m_files.find(entryName);
-        if (verifyIt != m_files.end()) {
+        auto verifyIt = m_contents.files.find(entryName);
+        if (verifyIt != m_contents.files.end()) {
             std::cout << "Verified: File '" << entryName << "' exists in archive" << std::endl;
             std::cout << "Stored data size: " << verifyIt->second.data.size() << " bytes" << std::endl;
         } else {
@@ -895,12 +888,12 @@ bool CryptoArchive::AddFile(const std::string& filePath, const std::string& name
         bool saveResult = SaveArchive();
         if (!saveResult) {
             std::cout << "WARNING: Failed to save archive after adding file!" << std::endl;
-            auto failedEntry = m_files.extract(entryName);
+            auto failedEntry = m_contents.files.extract(entryName);
             if (!failedEntry.empty()) {
                 SecureMemory::Cleanse(failedEntry.mapped().data);
             }
             if (!previousEntry.empty()) {
-                m_files.insert(std::move(previousEntry));
+                m_contents.files.insert(std::move(previousEntry));
             }
         } else if (!previousEntry.empty()) {
             SecureMemory::Cleanse(previousEntry.mapped().data);
@@ -934,24 +927,24 @@ bool CryptoArchive::ExtractFile(const std::string& name, const std::string& outp
     DiagnoseArchive();
     
     std::cout << "Searching for file '" << name << "' in archive..." << std::endl;
-    std::cout << "Number of files in archive: " << m_files.size() << std::endl;
+    std::cout << "Number of files in archive: " << m_contents.files.size() << std::endl;
     
     // Debugging - list all files in archive
     std::cout << "Files in archive:" << std::endl;
-    for (const auto& file : m_files) {
+    for (const auto& file : m_contents.files) {
         std::cout << "  - '" << file.first << "' (size: " << file.second.data.size() << " bytes)" << std::endl;
     }
     
     // Căutare explicită, caz-insensitivă pentru mai multă reziliență
     const FileEntry* foundEntry = nullptr;
     // Prima încercare - potrivire exactă
-    auto it = m_files.find(name);
-    if (it != m_files.end()) {
+    auto it = m_contents.files.find(name);
+    if (it != m_contents.files.end()) {
         foundEntry = &(it->second);
         std::cout << "File found with exact match: '" << name << "'" << std::endl;
     } else {
         // A doua încercare - verifică toate cheile, poate există diferențe de majuscule/minuscule
-        for (const auto& file : m_files) {
+        for (const auto& file : m_contents.files) {
             if (PathSecurity::NamesCollide(file.first, name)) {
                 foundEntry = &(file.second);
                 std::cout << "File found with case-insensitive match. Requested: '" << name 
@@ -966,9 +959,6 @@ bool CryptoArchive::ExtractFile(const std::string& name, const std::string& outp
         std::cout << "----------------------------------\n" << std::endl;
         return false;
     }
-    
-    std::cout << "File found! Size: " << foundEntry->data.size() << " bytes" << std::endl;
-    std::cout << "File data empty? " << (foundEntry->data.empty() ? "Yes" : "No") << std::endl;
     
     try {
         std::filesystem::path finalPath;
@@ -997,8 +987,14 @@ bool CryptoArchive::ExtractFile(const std::string& name, const std::string& outp
             }
         }
         
-        std::cout << "Writing " << foundEntry->data.size() << " bytes to file..." << std::endl;
-        if (!AtomicFile::Write(finalPath, foundEntry->data)) {
+        std::vector<uint8_t> original;
+        SecureMemory::ScopedCleanse originalGuard(original);
+        if (!ArchiveContent::Unpack(*foundEntry, original)) {
+            std::cout << "ERROR: The stored file could not be decompressed" << std::endl;
+            return false;
+        }
+        std::cout << "Writing " << original.size() << " bytes to file..." << std::endl;
+        if (!AtomicFile::Write(finalPath, original)) {
             std::cout << "ERROR: Failed to atomically write extracted file!" << std::endl;
             std::cout << "----------------------------------\n" << std::endl;
             return false;
@@ -1008,9 +1004,9 @@ bool CryptoArchive::ExtractFile(const std::string& name, const std::string& outp
         if (std::filesystem::exists(finalPath)) {
             auto fileSize = std::filesystem::file_size(finalPath);
             std::cout << "File successfully written. Size on disk: " << fileSize << " bytes" << std::endl;
-            if (fileSize != foundEntry->data.size()) {
+            if (fileSize != original.size()) {
                 std::cout << "WARNING: File size mismatch between disk (" << fileSize << ") and memory (" 
-                          << foundEntry->data.size() << ")!" << std::endl;
+                          << original.size() << ")!" << std::endl;
             }
         } else {
             std::cout << "WARNING: File doesn't exist after writing!" << std::endl;
@@ -1049,13 +1045,13 @@ bool CryptoArchive::ExtractFileToMemory(const std::string& name, std::vector<uin
     // Căutare explicită, caz-insensitivă pentru mai multă reziliență
     const FileEntry* foundEntry = nullptr;
     // Prima încercare - potrivire exactă
-    auto it = m_files.find(name);
-    if (it != m_files.end()) {
+    auto it = m_contents.files.find(name);
+    if (it != m_contents.files.end()) {
         foundEntry = &(it->second);
         std::cout << "File found with exact match: '" << name << "'" << std::endl;
     } else {
         // A doua încercare - verifică toate cheile, poate există diferențe de majuscule/minuscule
-        for (const auto& file : m_files) {
+        for (const auto& file : m_contents.files) {
             if (PathSecurity::NamesCollide(file.first, name)) {
                 foundEntry = &(file.second);
                 std::cout << "File found with case-insensitive match. Requested: '" << name 
@@ -1070,7 +1066,7 @@ bool CryptoArchive::ExtractFileToMemory(const std::string& name, std::vector<uin
         
         // Print all file names to help debug
         std::cout << "Available files in archive:" << std::endl;
-        for (const auto& file : m_files) {
+        for (const auto& file : m_contents.files) {
             std::cout << "  - '" << file.first << "' (size: " << file.second.data.size() << " bytes)" << std::endl;
         }
         
@@ -1078,12 +1074,11 @@ bool CryptoArchive::ExtractFileToMemory(const std::string& name, std::vector<uin
         return false;
     }
     
-    std::cout << "File found! Name: " << foundEntry->name << ", Size: " << foundEntry->data.size() << " bytes" << std::endl;
-    std::cout << "File data empty? " << (foundEntry->data.empty() ? "Yes" : "No") << std::endl;
-    
     try {
-        // Copiază datele fișierului în buffer-ul de ieșire
-        outData = foundEntry->data;
+        if (!ArchiveContent::Unpack(*foundEntry, outData)) {
+            std::cerr << "The stored file could not be decompressed" << std::endl;
+            return false;
+        }
         
         std::cout << "Data copied to output buffer, size: " << outData.size() << " bytes" << std::endl;
         
@@ -1102,14 +1097,14 @@ bool CryptoArchive::RemoveFile(const std::string& name) {
         return false;
     }
     
-    auto it = m_files.find(name);
-    if (it == m_files.end()) {
+    auto it = m_contents.files.find(name);
+    if (it == m_contents.files.end()) {
         return false;
     }
     
-    auto removedEntry = m_files.extract(it);
+    auto removedEntry = m_contents.files.extract(it);
     if (!SaveArchive()) {
-        m_files.insert(std::move(removedEntry));
+        m_contents.files.insert(std::move(removedEntry));
         std::cerr << "Failed to persist removal; archive state was restored" << std::endl;
         return false;
     }
@@ -1121,13 +1116,14 @@ bool CryptoArchive::RemoveFile(const std::string& name) {
 
 std::vector<FileEntry> CryptoArchive::GetFileList() const {
     std::vector<FileEntry> fileList;
-    for (const auto& pair : m_files) {
+    for (const auto& pair : m_contents.files) {
         FileEntry metadata;
         metadata.name = pair.second.name;
         metadata.path = pair.second.path;
         metadata.size = pair.second.size;
         metadata.timestamp = pair.second.timestamp;
         metadata.hash = pair.second.hash;
+        metadata.method = pair.second.method;
         fileList.push_back(std::move(metadata));
     }
     return fileList;
@@ -1138,12 +1134,14 @@ std::vector<uint8_t> CryptoArchive::GetFileData(const std::string& name) const {
         return {};
     }
     
-    auto it = m_files.find(name);
-    if (it == m_files.end()) {
+    auto it = m_contents.files.find(name);
+    if (it == m_contents.files.end()) {
         return {};
     }
     
-    return it->second.data;
+    std::vector<uint8_t> original;
+    (void)ArchiveContent::Unpack(it->second, original);
+    return original;
 }
 
 bool CryptoArchive::ArchiveExists() const {
@@ -1151,15 +1149,16 @@ bool CryptoArchive::ArchiveExists() const {
 }
 
 CryptoArchive::ArchiveStats CryptoArchive::GetStats() const {
-    ArchiveStats stats;
-    stats.totalFiles = m_files.size();
+    ArchiveStats stats{};
+    stats.totalFiles = m_contents.files.size();
     stats.totalSize = 0;
     stats.lastModified = m_identityValid
         ? FormatFileModificationTime(m_archivePath)
         : "Unavailable";
     
-    for (const auto& pair : m_files) {
+    for (const auto& pair : m_contents.files) {
         stats.totalSize += pair.second.size;
+        stats.storedSize += pair.second.data.size();
     }
     
     return stats;
@@ -1170,10 +1169,12 @@ bool CryptoArchive::VerifyIntegrity() const {
         return false;
     }
     
-    for (const auto& pair : m_files) {
+    for (const auto& pair : m_contents.files) {
         const FileEntry& entry = pair.second;
-        std::string calculatedHash = CalculateFileHash(entry.data);
-        if (calculatedHash != entry.hash) {
+        std::vector<uint8_t> original;
+        SecureMemory::ScopedCleanse originalGuard(original);
+        if (!ArchiveContent::Unpack(entry, original) ||
+            CalculateFileHash(original) != entry.hash) {
             std::cout << "Integrity check failed for file: " << entry.name << std::endl;
             return false;
         }
@@ -1183,11 +1184,8 @@ bool CryptoArchive::VerifyIntegrity() const {
 }
 
 std::vector<uint8_t> CryptoArchive::DecryptArchiveData(const std::string& password,
-                                                       bool* needsMigration,
+                                                       StoredFormat* format,
                                                        std::string* diskRevision) const {
-    if (needsMigration) {
-        *needsMigration = false;
-    }
     if (diskRevision) {
         diskRevision->clear();
     }
@@ -1235,14 +1233,15 @@ std::vector<uint8_t> CryptoArchive::DecryptArchiveData(const std::string& passwo
             }
         }
 
-        if (HasMagic(archiveData, ARCHIVE_V3) || HasMagic(archiveData, ARCHIVE_V2)) {
+        const bool current = HasMagic(archiveData, ARCHIVE_V4);
+        if (current || HasMagic(archiveData, ARCHIVE_V3) || HasMagic(archiveData, ARCHIVE_V2)) {
             std::vector<uint8_t> plaintext;
             if (!DecryptSecureArchiveBytes(archiveData, password, plaintext)) {
                 std::cerr << "Archive authentication failed: wrong password or modified data" << std::endl;
                 return {};
             }
-            if (needsMigration) {
-                *needsMigration = HasMagic(archiveData, ARCHIVE_V2);
+            if (format != nullptr) {
+                *format = current ? StoredFormat::Current : StoredFormat::Authenticated;
             }
             return plaintext;
         }
@@ -1273,7 +1272,10 @@ std::vector<uint8_t> CryptoArchive::DecryptArchiveData(const std::string& passwo
                 plaintext[i] = archiveData[16 + i] ^ key[i % key.size()];
             }
             Cleanse(key);
-            std::cout << "Loaded legacy PQCENC01 archive; the next save will migrate it to PQCENC03"
+            if (format != nullptr) {
+                *format = StoredFormat::Unauthenticated;
+            }
+            std::cout << "Loaded legacy PQCENC01 archive; the next save will migrate it to PQCENC04"
                       << std::endl;
             return plaintext;
         }
@@ -1286,221 +1288,54 @@ std::vector<uint8_t> CryptoArchive::DecryptArchiveData(const std::string& passwo
     }
 }
 
-std::vector<uint8_t> CryptoArchive::SerializeArchive() const {
-    std::vector<uint8_t> data;
-    
-    // Simple serialization format:
-    // [num_files:4][file1_name_len:4][file1_name][file1_size:8][file1_data][timestamp_len:4][timestamp][hash_len:4][hash]...
-    
-    try {
-        // Write number of files
-        uint32_t numFiles = static_cast<uint32_t>(m_files.size());
-        data.insert(data.end(), reinterpret_cast<const uint8_t*>(&numFiles), reinterpret_cast<const uint8_t*>(&numFiles) + 4);
-        
-        // Write each file
-        for (const auto& pair : m_files) {
-            const FileEntry& entry = pair.second;
-            
-            // Write file name length and name
-            uint32_t nameLen = static_cast<uint32_t>(entry.name.length());
-            data.insert(data.end(), reinterpret_cast<const uint8_t*>(&nameLen), reinterpret_cast<const uint8_t*>(&nameLen) + 4);
-            data.insert(data.end(), entry.name.begin(), entry.name.end());
-            
-            // Write file size and data
-            uint64_t fileSize = static_cast<uint64_t>(entry.size);
-            data.insert(data.end(), reinterpret_cast<const uint8_t*>(&fileSize), reinterpret_cast<const uint8_t*>(&fileSize) + 8);
-            data.insert(data.end(), entry.data.begin(), entry.data.end());
-            
-            // Write timestamp
-            uint32_t timestampLen = static_cast<uint32_t>(entry.timestamp.length());
-            data.insert(data.end(), reinterpret_cast<const uint8_t*>(&timestampLen), reinterpret_cast<const uint8_t*>(&timestampLen) + 4);
-            data.insert(data.end(), entry.timestamp.begin(), entry.timestamp.end());
-            
-            // Write hash
-            uint32_t hashLen = static_cast<uint32_t>(entry.hash.length());
-            data.insert(data.end(), reinterpret_cast<const uint8_t*>(&hashLen), reinterpret_cast<const uint8_t*>(&hashLen) + 4);
-            data.insert(data.end(), entry.hash.begin(), entry.hash.end());
-        }
-        
-        return data;
-    } catch (const std::exception& e) {
-        std::cout << "Error serializing archive: " << e.what() << std::endl;
-        return {};
-    }
+bool CryptoArchive::ParseContents(const std::vector<uint8_t>& plaintext, StoredFormat format,
+                                  ArchiveContent::Contents& contents) {
+    return format == StoredFormat::Current
+        ? ArchiveContent::Decode(plaintext, contents)
+        : ArchiveContent::DecodeLegacy(plaintext, contents);
 }
 
-bool CryptoArchive::DeserializeArchive(const std::vector<uint8_t>& data) {
+bool CryptoArchive::RepackAndSave(Compression compression, ArchiveContent::Progress* progress) {
+    ArchiveContent::Contents previous;
+    previous.compression = compression;
+    if (!ArchiveContent::Repack(m_contents.files, compression, previous.files, progress)) {
+        return false;
+    }
+    const auto swapContents = [&] {
+        std::swap(m_contents.compression, previous.compression);
+        m_contents.files.swap(previous.files);
+    };
+    swapContents();
+    const bool saved = PersistArchive(true);
+    if (!saved) {
+        swapContents();
+    }
+    ArchiveContent::Cleanse(previous.files);
+    return saved;
+}
+
+CryptoArchive::Compression CryptoArchive::GetCompression() const {
+    return m_contents.compression;
+}
+
+bool CryptoArchive::SetCompression(Compression compression, bool repackFiles,
+                                   ArchiveContent::Progress* progress) {
+    if (!m_identityValid || !m_isLoaded) {
+        return false;
+    }
     try {
-        ClearDecryptedData();
-        const bool parsed = [&]() -> bool {
-        if (data.size() < 4) {
-            std::cerr << "Data size too small for deserialization: " << data.size() << " bytes" << std::endl;
-            return false;
+        if (repackFiles) {
+            return RepackAndSave(compression, progress);
         }
-        
-        std::cout << "Deserializing data of size: " << data.size() << " bytes" << std::endl;
-        
-        size_t offset = 0;
-        
-        // Read number of files
-        uint32_t numFiles;
-        std::memcpy(&numFiles, data.data() + offset, 4);
-        offset += 4;
-        
-        std::cout << "Number of files in archive: " << numFiles << std::endl;
-        
-        // Sanity check - if numFiles is very large, it's probably corrupted data
-        if (numFiles > 1000) {
-            std::cerr << "Unreasonable number of files: " << numFiles << ", data likely corrupted" << std::endl;
-            return false;
-        }
-        
-        // Read each file
-        for (uint32_t i = 0; i < numFiles; ++i) {
-            if (offset + 4 > data.size()) {
-                std::cerr << "Data overflow at file " << i << " name length" << std::endl;
-                return false;
-            }
-            
-            // Read file name
-            uint32_t nameLen;
-            std::memcpy(&nameLen, data.data() + offset, 4);
-            offset += 4;
-            
-            // Sanity check
-            if (nameLen > 1024) {
-                std::cerr << "Unreasonable filename length: " << nameLen << ", data likely corrupted" << std::endl;
-                return false;
-            }
-            
-            if (offset + nameLen > data.size()) {
-                std::cerr << "Data overflow at file " << i << " name" << std::endl;
-                return false;
-            }
-            
-            std::string name(reinterpret_cast<const char*>(data.data() + offset), nameLen);
-            offset += nameLen;
-
-            if (!PathSecurity::ValidateStoredFilename(name)) {
-                std::cerr << "Unsafe filename in encrypted archive" << std::endl;
-                return false;
-            }
-            for (const auto& existing : m_files) {
-                if (PathSecurity::NamesCollide(existing.first, name)) {
-                    std::cerr << "Colliding filenames in encrypted archive" << std::endl;
-                    return false;
-                }
-            }
-            
-            std::cout << "Found file: " << name << std::endl;
-            
-            // Read file size
-            if (offset + 8 > data.size()) {
-                std::cerr << "Data overflow at file " << i << " size" << std::endl;
-                return false;
-            }
-            
-            uint64_t fileSize;
-            std::memcpy(&fileSize, data.data() + offset, 8);
-            offset += 8;
-            
-            // Sanity check for file size
-            if (fileSize > MAX_ARCHIVE_ENTRY_SIZE || fileSize > data.size()) {
-                std::cerr << "Unreasonable file size: " << fileSize << ", data likely corrupted" << std::endl;
-                return false;
-            }
-            
-            std::cout << "File size: " << fileSize << " bytes" << std::endl;
-            
-            // Read file data
-            if (offset + fileSize > data.size()) {
-                std::cerr << "Data overflow at file " << i << " data" << std::endl;
-                return false;
-            }
-            
-            std::vector<uint8_t> fileData(fileSize);
-            if (fileSize > 0) {
-                std::memcpy(fileData.data(), data.data() + offset,
-                            static_cast<size_t>(fileSize));
-            }
-            offset += fileSize;
-            
-            // Read timestamp
-            if (offset + 4 > data.size()) {
-                std::cerr << "Data overflow at file " << i << " timestamp length" << std::endl;
-                return false;
-            }
-            
-            uint32_t timestampLen;
-            std::memcpy(&timestampLen, data.data() + offset, 4);
-            offset += 4;
-            
-            // Sanity check
-            if (timestampLen > 64) {
-                std::cerr << "Unreasonable timestamp length: " << timestampLen << ", data likely corrupted" << std::endl;
-                return false;
-            }
-            
-            if (offset + timestampLen > data.size()) {
-                std::cerr << "Data overflow at file " << i << " timestamp" << std::endl;
-                return false;
-            }
-            
-            std::string timestamp(reinterpret_cast<const char*>(data.data() + offset), timestampLen);
-            offset += timestampLen;
-            
-            std::cout << "Timestamp: " << timestamp << std::endl;
-            
-            // Read hash
-            if (offset + 4 > data.size()) {
-                std::cerr << "Data overflow at file " << i << " hash length" << std::endl;
-                return false;
-            }
-            
-            uint32_t hashLen;
-            std::memcpy(&hashLen, data.data() + offset, 4);
-            offset += 4;
-            
-            // Sanity check
-            if (hashLen > 128) {
-                std::cerr << "Unreasonable hash length: " << hashLen << ", data likely corrupted" << std::endl;
-                return false;
-            }
-            
-            if (offset + hashLen > data.size()) {
-                std::cerr << "Data overflow at file " << i << " hash" << std::endl;
-                return false;
-            }
-            
-            std::string hash(reinterpret_cast<const char*>(data.data() + offset), hashLen);
-            offset += hashLen;
-            
-            std::cout << "Hash: " << hash << std::endl;
-            
-            // Create file entry
-            FileEntry entry;
-            entry.name = name;
-            entry.data = std::move(fileData);
-            entry.size = fileSize;
-            entry.timestamp = timestamp;
-            entry.hash = hash;
-            
-            m_files[name] = std::move(entry);
-        }
-
-        if (offset != data.size()) {
-            std::cerr << "Unexpected trailing data in serialized archive" << std::endl;
+        const Compression previous = m_contents.compression;
+        m_contents.compression = compression;
+        if (!SaveArchive()) {
+            m_contents.compression = previous;
             return false;
         }
         return true;
-        }();
-        if (!parsed) {
-            ClearDecryptedData();
-        }
-        return parsed;
-    } catch (const std::exception& e) {
-        ClearDecryptedData();
-        std::cout << "Error deserializing archive: " << e.what() << std::endl;
+    } catch (const std::exception& error) {
+        std::cerr << "Could not change the compression: " << error.what() << std::endl;
         return false;
     }
 }
@@ -1545,25 +1380,8 @@ void CryptoArchive::DiagnoseArchive() {
     std::cout << "Archive exists on disk: " << (std::filesystem::exists(m_archivePath) ? "Yes" : "No") << std::endl;
     
     // Check if file member variable is properly initialized
-    std::cout << "m_files valid: " << (m_files.empty() ? "Empty" : "Has entries") << std::endl;
-    std::cout << "m_files.size(): " << m_files.size() << std::endl;
-    
-    // Try to fix empty data issues
-    int emptyDataFixed = 0;
-    for (auto& pair : m_files) {
-        FileEntry& entry = pair.second;
-        // If size is non-zero but data is empty, something went wrong
-        if (entry.size > 0 && entry.data.empty()) {
-            std::cout << "WARNING: File '" << entry.name << "' has size " << entry.size 
-                      << " but empty data. Attempting to fix..." << std::endl;
-            // Create dummy data of the right size
-            entry.data.resize(entry.size, 0);
-            emptyDataFixed++;
-        }
-    }
-    if (emptyDataFixed > 0) {
-        std::cout << "Fixed " << emptyDataFixed << " files with empty data" << std::endl;
-    }
+    std::cout << "m_contents.files valid: " << (m_contents.files.empty() ? "Empty" : "Has entries") << std::endl;
+    std::cout << "m_contents.files.size(): " << m_contents.files.size() << std::endl;
     
     if (std::filesystem::exists(m_archivePath)) {
         try {
@@ -1575,9 +1393,9 @@ void CryptoArchive::DiagnoseArchive() {
     }
     
     // Files in memory
-    std::cout << "\nFiles in memory: " << m_files.size() << std::endl;
+    std::cout << "\nFiles in memory: " << m_contents.files.size() << std::endl;
     int count = 0;
-    for (const auto& pair : m_files) {
+    for (const auto& pair : m_contents.files) {
         const FileEntry& entry = pair.second;
         std::cout << "\n[" << count++ << "] File: " << entry.name << std::endl;
         std::cout << "  Size: " << entry.size << " bytes" << std::endl;
@@ -1585,14 +1403,6 @@ void CryptoArchive::DiagnoseArchive() {
         std::cout << "  Timestamp: " << entry.timestamp << std::endl;
         std::cout << "  Hash: " << entry.hash << std::endl;
         
-        // Check data integrity
-        if (entry.size != entry.data.size()) {
-            std::cout << "  WARNING: Size mismatch between entry.size and data.size()" << std::endl;
-        }
-        
-        if (entry.size != 0 && entry.data.empty()) {
-            std::cout << "  WARNING: File data is empty!" << std::endl;
-        }
     }
     
     std::cout << "\n=========================================\n" << std::endl;
@@ -1609,15 +1419,15 @@ bool CryptoArchive::ResetArchive(const std::string& password) {
     // Keep the current in-memory state until the empty replacement has been
     // durably committed. SaveArchive itself performs the atomic replacement.
     std::map<std::string, FileEntry> previousFiles;
-    previousFiles.swap(m_files);
+    previousFiles.swap(m_contents.files);
     SecureMemory::SecureString previousPassword(m_password.get());
     const bool previousLoadedState = m_isLoaded;
 
-    m_files.clear();
+    m_contents.files.clear();
     m_isLoaded = true;
     if (!m_password.assign(password)) {
         m_password.assign(previousPassword.get());
-        m_files.swap(previousFiles);
+        m_contents.files.swap(previousFiles);
         m_isLoaded = previousLoadedState;
         return false;
     }
@@ -1626,7 +1436,7 @@ bool CryptoArchive::ResetArchive(const std::string& password) {
     const bool success = SaveArchive();
     if (!success) {
         m_password.assign(previousPassword.get());
-        m_files.swap(previousFiles);
+        m_contents.files.swap(previousFiles);
         m_isLoaded = previousLoadedState;
     } else {
         for (auto& [name, entry] : previousFiles) {
@@ -1669,14 +1479,15 @@ bool CryptoArchive::RepairArchive() {
         std::string hash;
     };
     int issuesFixed = 0;
+    bool unreadable = false;
     std::vector<MetadataUndo> metadataUndo;
     std::vector<std::string> keysToRemove;
     std::vector<std::map<std::string, FileEntry>::node_type> removedEntries;
     
-    std::cout << "Scanning for issues in " << m_files.size() << " files..." << std::endl;
+    std::cout << "Scanning for issues in " << m_contents.files.size() << " files..." << std::endl;
     
     // First pass - identify issues
-    for (auto& pair : m_files) {
+    for (auto& pair : m_contents.files) {
         const std::string& name = pair.first;
         FileEntry& entry = pair.second;
         bool hasIssues = false;
@@ -1691,7 +1502,7 @@ bool CryptoArchive::RepairArchive() {
         const std::string previousHash = entry.hash;
         
         // Check size/data mismatch
-        if (entry.size != entry.data.size()) {
+        if (entry.method == FileEntry::Method::Stored && entry.size != entry.data.size()) {
             std::cout << "ISSUE: File '" << name << "' has size mismatch. "
                       << "Reported: " << entry.size << ", Actual: " << entry.data.size() << " bytes" << std::endl;
             // Fix the size to match the actual data
@@ -1701,7 +1512,14 @@ bool CryptoArchive::RepairArchive() {
         }
         
         // Check for valid hash
-        std::string calculatedHash = CalculateFileHash(entry.data);
+        std::vector<uint8_t> original;
+        SecureMemory::ScopedCleanse originalGuard(original);
+        if (!ArchiveContent::Unpack(entry, original)) {
+            std::cout << "ERROR: File '" << name << "' cannot be decompressed" << std::endl;
+            unreadable = true;
+            continue;
+        }
+        std::string calculatedHash = CalculateFileHash(original);
         if (calculatedHash != entry.hash) {
             std::cout << "ISSUE: File '" << name << "' has invalid hash" << std::endl;
             entry.hash = calculatedHash;
@@ -1717,7 +1535,7 @@ bool CryptoArchive::RepairArchive() {
     
     // Remove problematic files
     for (const auto& key : keysToRemove) {
-        auto invalidEntry = m_files.extract(key);
+        auto invalidEntry = m_contents.files.extract(key);
         if (!invalidEntry.empty()) {
             removedEntries.push_back(std::move(invalidEntry));
         }
@@ -1732,29 +1550,29 @@ bool CryptoArchive::RepairArchive() {
             for (auto& removed : removedEntries) {
                 SecureMemory::Cleanse(removed.mapped().data);
             }
-            std::cout << "Archive successfully repaired and saved!" << std::endl;
+            std::cout << "Archive repair saved" << std::endl;
             std::cout << "---------------------------------\n" << std::endl;
-            return true;
+            return !unreadable;
         } else {
             std::cout << "Failed to save repaired archive!" << std::endl;
             for (const auto& undo : metadataUndo) {
-                auto entry = m_files.find(undo.key);
-                if (entry != m_files.end()) {
+                auto entry = m_contents.files.find(undo.key);
+                if (entry != m_contents.files.end()) {
                     entry->second.size = undo.size;
                     entry->second.hash = undo.hash;
                 }
             }
             for (auto& removed : removedEntries) {
-                m_files.insert(std::move(removed));
+                m_contents.files.insert(std::move(removed));
             }
             std::cout << "Repair rollback restored the previous in-memory state" << std::endl;
             std::cout << "---------------------------------\n" << std::endl;
             return false;
         }
     } else {
-        std::cout << "No issues found in the archive." << std::endl;
+        std::cout << "Nothing to repair in the archive." << std::endl;
         std::cout << "---------------------------------\n" << std::endl;
-        return true;
+        return !unreadable;
     }
 }
 
@@ -1968,16 +1786,28 @@ bool CryptoArchive::PreparePasswordChange(const std::string& oldPassword,
         return false;
     }
 
-    std::vector<uint8_t> authenticatedPlaintext = DecryptArchiveData(oldPassword);
-    SecureMemory::ScopedCleanse plaintextGuard(authenticatedPlaintext);
-    if (authenticatedPlaintext.empty() || !BuildEncryptedArchive(newPassword, replacement)) {
+    // The file on disk may be older than the current format, so contents are compared
+    // in their current encoding.
+    StoredFormat format = StoredFormat::Current;
+    std::vector<uint8_t> plaintext = DecryptArchiveData(oldPassword, &format);
+    SecureMemory::ScopedCleanse plaintextGuard(plaintext);
+    ArchiveContent::Contents onDisk;
+    std::vector<uint8_t> diskContents;
+    SecureMemory::ScopedCleanse diskGuard(diskContents);
+    std::vector<uint8_t> expected;
+    SecureMemory::ScopedCleanse expectedGuard(expected);
+    const bool unchanged = !plaintext.empty() && ParseContents(plaintext, format, onDisk) &&
+                           ArchiveContent::Encode(onDisk, diskContents) &&
+                           ArchiveContent::Encode(m_contents, expected) &&
+                           diskContents == expected;
+    ArchiveContent::Cleanse(onDisk.files);
+    if (!unchanged || !BuildEncryptedArchive(newPassword, replacement)) {
         return false;
     }
 
-    std::vector<uint8_t> verifiedPlaintext;
-    SecureMemory::ScopedCleanse verifiedGuard(verifiedPlaintext);
-    return DecryptSecureArchiveBytes(replacement, newPassword, verifiedPlaintext) &&
-           verifiedPlaintext == authenticatedPlaintext;
+    std::vector<uint8_t> verified;
+    SecureMemory::ScopedCleanse verifiedGuard(verified);
+    return DecryptSecureArchiveBytes(replacement, newPassword, verified) && verified == expected;
 }
 
 bool CryptoArchive::ReloadArchive() {
@@ -1988,9 +1818,6 @@ bool CryptoArchive::ReloadArchive() {
 }
 
 void CryptoArchive::ClearDecryptedData() noexcept {
-    for (auto& [name, entry] : m_files) {
-        (void)name;
-        SecureMemory::Cleanse(entry.data);
-    }
-    m_files.clear();
+    ArchiveContent::Cleanse(m_contents.files);
+    m_contents.files.clear();
 }
