@@ -43,6 +43,7 @@ public:
     // Removes a copied password from the clipboard once its delay has passed. Also
     // called while the application is minimized and nothing is rendered.
     void expireCopiedPassword();
+    void refresh() { updateFilteredEntries(); }
 
     // Actions owned by the main window. Returns and clears the pending request.
     enum class Request { None, ChangeMasterPassword, About };
@@ -134,13 +135,6 @@ private:
      * @param message Success message to show
      */
     void showSuccess(const std::string& message);
-    
-    /**
-     * @brief Generate random password
-     * @param length Length of password to generate
-     * @return Generated password
-     */
-    std::string generateRandomPassword(int length = 16);
 };
 
 #endif // DATABASE_MANAGER_WINDOW_H

@@ -135,6 +135,24 @@ elseif(WIN32)
     target_compile_options(systemlock PRIVATE /W3 /utf-8)
 endif()
 
+# Messages from the browser. The JSON library stays inside BrowserProtocol.cpp.
+add_library(browserprotocol STATIC src/BrowserProtocol.cpp)
+target_include_directories(browserprotocol PUBLIC src)
+target_include_directories(browserprotocol SYSTEM PRIVATE third_party)
+target_link_libraries(browserprotocol PUBLIC OpenSSL::Crypto)
+if(UNIX)
+    target_compile_options(browserprotocol PRIVATE -Wall -Wextra)
+elseif(WIN32)
+    target_compile_options(browserprotocol PRIVATE /W3 /utf-8)
+endif()
+
+set(BROWSER_SOURCES
+    src/BrowserLog.cpp
+    src/BrowserServer.cpp
+    src/BrowserService.cpp
+    src/PasswordGenerator.cpp
+)
+
 # Source files
 set(SOURCES
     src/main.cpp
@@ -156,6 +174,8 @@ set(SOURCES
     src/InstanceLock.cpp
     src/SecureAlloc.cpp
     src/UiPrivacy.cpp
+    src/BrowserIntegration.cpp
+    ${BROWSER_SOURCES}
     ${IMGUI_SOURCES}
     ${IMGUI_FILE_DIALOG_SOURCES}
 )
@@ -177,6 +197,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} 
     weborigin
     systemlock
+    browserprotocol
+    Threads::Threads
     OpenGL::GL
     glfw
     ${OQS_LIBRARIES}
@@ -217,6 +239,16 @@ if(WIN32)
                     $<TARGET_FILE_DIR:${PROJECT_NAME}>
             )
         endif()
+    endif()
+endif()
+
+# Started by the browser. It has no access to the vault and links no other libraries;
+# static linking lets it run where the system libraries differ, such as in a snap.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(pqcwallet-bridge src/BridgeMain.cpp)
+    target_compile_options(pqcwallet-bridge PRIVATE -Wall -Wextra)
+    if(NOT PQCWALLET_ENABLE_ASAN AND NOT PQCWALLET_ENABLE_UBSAN)
+        target_link_options(pqcwallet-bridge PRIVATE -static)
     endif()
 endif()
 
@@ -451,6 +483,47 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME session_lock COMMAND session_lock_test)
 
+    add_executable(browser_service_test
+        test_files/browser_service_test.cpp
+        src/AtomicFile.cpp
+        src/EncryptedDatabase.cpp
+        src/FormatValidation.cpp
+        src/InstanceLock.cpp
+        ${BROWSER_SOURCES}
+    )
+    target_link_libraries(browser_service_test PRIVATE
+        browserprotocol weborigin OpenSSL::Crypto Threads::Threads)
+    if(UNIX)
+        target_compile_options(browser_service_test PRIVATE -Wall -Wextra)
+    elseif(WIN32)
+        target_compile_options(browser_service_test PRIVATE /W3 /utf-8)
+    endif()
+    add_test(NAME browser_service COMMAND browser_service_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(browser_server_test
+            test_files/browser_server_test.cpp
+            src/BrowserServer.cpp
+            src/InstanceLock.cpp
+        )
+        target_link_libraries(browser_server_test PRIVATE browserprotocol Threads::Threads)
+        target_compile_options(browser_server_test PRIVATE -Wall -Wextra)
+        add_test(NAME browser_server COMMAND browser_server_test)
+
+        add_executable(browser_bridge_test
+            test_files/browser_bridge_test.cpp
+            src/BrowserServer.cpp
+            src/InstanceLock.cpp
+        )
+        target_link_libraries(browser_bridge_test PRIVATE browserprotocol Threads::Threads)
+        target_compile_options(browser_bridge_test PRIVATE -Wall -Wextra)
+        add_test(NAME browser_bridge
+                 COMMAND browser_bridge_test $<TARGET_FILE:pqcwallet-bridge>)
+        add_test(NAME browser_bridge_install
+                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_bridge_install_test.sh
+                         $<TARGET_FILE:pqcwallet-bridge>)
+    endif()
+
     # Simulated desktop signals on a private bus, never on the user's own.
     find_program(DBUS_RUN_SESSION dbus-run-session)
     if(DBUS_FOUND AND DBUS_RUN_SESSION)
@@ -481,4 +554,17 @@ if(PQCWALLET_BUILD_FUZZERS)
         -fno-omit-frame-pointer
     )
     target_link_options(format_parser_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+
+    add_executable(browser_protocol_fuzz
+        fuzz/browser_protocol_fuzz.cpp
+        src/BrowserProtocol.cpp
+    )
+    target_include_directories(browser_protocol_fuzz PRIVATE src)
+    target_include_directories(browser_protocol_fuzz SYSTEM PRIVATE third_party)
+    target_link_libraries(browser_protocol_fuzz PRIVATE OpenSSL::Crypto)
+    target_compile_options(browser_protocol_fuzz PRIVATE
+        -fsanitize=fuzzer,address,undefined
+        -fno-omit-frame-pointer
+    )
+    target_link_options(browser_protocol_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
 endif()

@@ -1,4 +1,5 @@
 #include "DatabaseManagerWindow.h"
+#include "PasswordGenerator.h"
 #include "Settings.h"
 #include "WebOrigin.h"
 #include <imgui.h>
@@ -213,7 +214,7 @@ void DatabaseManagerWindow::renderToolbar() {
     if (ImGui::Button("Generate Password")) {
         // Opens the new-entry form with the generated password already filled in.
         clearInputFields();
-        std::string password = generateRandomPassword(16);
+        std::string password = GeneratePassword(16);
         if (password.empty()) {
             showError("Failed to generate a password");
         } else {
@@ -424,7 +425,7 @@ void DatabaseManagerWindow::renderEntryForm(bool editing) {
         ImGui::TextDisabled("Leave both empty to keep the current password.");
     }
     if (ImGui::Button("Generate Password")) {
-        std::string password = generateRandomPassword(16);
+        std::string password = GeneratePassword(16);
         std::snprintf(new_password_, sizeof(new_password_), "%s", password.c_str());
         std::snprintf(confirm_password_, sizeof(confirm_password_), "%s", password.c_str());
         SecureMemory::Cleanse(password);
@@ -883,30 +884,6 @@ void DatabaseManagerWindow::showSuccess(const std::string& message) {
     success_message_ = message;
     error_message_.clear();
     message_timer_ = 3.0f;
-}
-
-std::string DatabaseManagerWindow::generateRandomPassword(int length) {
-    static constexpr char chars[] =
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*";
-    static constexpr std::size_t charCount = sizeof(chars) - 1;
-    const unsigned int acceptanceLimit = 256U - (256U % charCount);
-
-    std::string password;
-    if (length <= 0) {
-        return password;
-    }
-    password.reserve(static_cast<std::size_t>(length));
-    while (password.size() < static_cast<std::size_t>(length)) {
-        unsigned char randomByte = 0;
-        if (RAND_bytes(&randomByte, 1) != 1) {
-            SecureMemory::Cleanse(password);
-            return {};
-        }
-        if (randomByte < acceptanceLimit) {
-            password.push_back(chars[randomByte % charCount]);
-        }
-    }
-    return password;
 }
 
 void DatabaseManagerWindow::setVisible(bool show) {

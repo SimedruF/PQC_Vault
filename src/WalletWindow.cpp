@@ -2,6 +2,7 @@
 #include "Settings.h"
 #include "PasswordManager.h"
 #include "PathSecurity.h"
+#include "BrowserServer.h"
 #include "SystemLockMonitor.h"
 #include "imgui.h"
 #include <cstring>
@@ -677,6 +678,20 @@ void WalletWindow::DrawSettings() {
         ImGui::Separator();
         ImGui::Spacing();
 
+        // Browser connection
+        if (BrowserServer::IsSupported()) {
+            ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Browser connection");
+            ImGui::Checkbox("Allow browsers on this computer to connect", &tempEnableBrowser);
+            TextDisabledWrapped("For the PQC Wallet browser extension, which is still in "
+                                "development. Every browser needs your approval, again after "
+                                "a logout or a restart.");
+            TextDisabledWrapped(browserStatus.c_str());
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+        }
+
         // Security Settings
         ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Encryption");
         ImGui::TextWrapped("Account: ML-KEM-768, scrypt and AES-256-GCM");
@@ -691,7 +706,7 @@ void WalletWindow::DrawSettings() {
         ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "System logging");
         ImGui::Checkbox("Enable security logging", &tempEnableLogging);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Log security events for audit purposes");
+            ImGui::SetTooltip("Record browser requests in browser_access.log: time, browser, website and result");
         }
         
         ImGui::Spacing();
@@ -718,7 +733,8 @@ void WalletWindow::DrawSettings() {
             settings.GetTheme() != themes[tempThemeIndex] ||
             settings.GetEnableNotifications() != tempEnableNotifications ||
             settings.GetEnableLogging() != tempEnableLogging ||
-            settings.GetAutoLockMinutes() != tempAutoLockMinutes;
+            settings.GetAutoLockMinutes() != tempAutoLockMinutes ||
+            settings.GetEnableBrowser() != tempEnableBrowser;
         if (unsavedChanges) {
             ImGui::TextColored(
                 ImVec4(themeColors.warningText[0], themeColors.warningText[1],
@@ -749,6 +765,7 @@ void WalletWindow::DrawSettings() {
             settings.SetBackupRetentionDays(tempBackupRetentionDays);
             settings.SetEnableLogging(tempEnableLogging);
             settings.SetAutoLockMinutes(tempAutoLockMinutes);
+            settings.SetEnableBrowser(tempEnableBrowser);
             
             // Convert theme index to string
             const char* themeNames[] = { "Dark", "Light", "Auto" };
@@ -813,6 +830,7 @@ void WalletWindow::LoadSettingsToUI() {
     tempBackupRetentionDays = settings.GetBackupRetentionDays();
     tempEnableLogging = settings.GetEnableLogging();
     tempAutoLockMinutes = settings.GetAutoLockMinutes();
+    tempEnableBrowser = settings.GetEnableBrowser();
     
     // Convert theme string to index
     std::string theme = settings.GetTheme();
@@ -1413,6 +1431,12 @@ void WalletWindow::RequestLogout() {
 void WalletWindow::RequestLock() {
     RequestLogout();
     locked = true;
+}
+
+void WalletWindow::RefreshVault() {
+    if (databaseManagerWindow) {
+        databaseManagerWindow->refresh();
+    }
 }
 
 void WalletWindow::UpdateInBackground() {

@@ -1,0 +1,480 @@
+// What a browser may and may not obtain: message parsing, approval, exact websites,
+// limits, locking and the log. Only synthetic data is used.
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "BrowserLog.h"
+#include "BrowserProtocol.h"
+#include "BrowserService.h"
+#include "EncryptedDatabase.h"
+#include "PasswordGenerator.h"
+
+using BrowserProtocol::Command;
+using BrowserProtocol::Error;
+using BrowserProtocol::Request;
+
+namespace {
+
+int failures = 0;
+
+void Check(bool condition, const std::string& name) {
+    std::cout << (condition ? "[PASS] " : "[FAIL] ") << name << std::endl;
+    failures += condition ? 0 : 1;
+}
+
+const std::string ID = "0123456789abcdef0123456789abcdef";
+const std::string ORIGIN = "https://login.example.com";
+const std::string WRONG_TOKEN(64, 'a');
+const std::string ZERO_BYTE = "\\u0000";
+
+std::string Message(const std::string& type, const std::string& fields = "") {
+    return R"({"v":1,"id":")" + ID + R"(","type":")" + type + "\"" +
+           (fields.empty() ? "" : "," + fields) + "}";
+}
+
+std::string Field(const std::string& name, const std::string& value) {
+    return "\"" + name + "\":\"" + value + "\"";
+}
+
+Error ParseError(const std::string& text) {
+    Request request;
+    return BrowserProtocol::Parse(text, request);
+}
+
+bool IsError(const std::optional<std::string>& reply, const std::string& error) {
+    return reply && reply->find("\"error\":\"" + error + "\"") != std::string::npos &&
+           reply->find("\"ok\":false") != std::string::npos;
+}
+
+bool IsOk(const std::optional<std::string>& reply) {
+    return reply && reply->find("\"ok\":true") != std::string::npos &&
+           reply->find("\"id\":\"" + ID + "\"") != std::string::npos;
+}
+
+std::string Value(const std::string& reply, const std::string& name) {
+    const std::string start = "\"" + name + "\":\"";
+    const auto begin = reply.find(start);
+    if (begin == std::string::npos) return {};
+    const auto from = begin + start.size();
+    return reply.substr(from, reply.find('"', from) - from);
+}
+
+bool Contains(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+void TestParser() {
+    const std::string token = Field("token", WRONG_TOKEN);
+    const std::string origin = Field("origin", ORIGIN);
+    const std::string entry = Field("entry", ID);
+
+    const std::vector<std::string> valid = {
+        Message("status"),
+        Message("associate", Field("browser", "Test") + "," + Field("code", "012345")),
+        Message("find-logins", token + "," + origin),
+        Message("get-password", token + "," + origin + "," + entry),
+        Message("save-login", token + "," + origin + "," + Field("username", "ana") + "," +
+                                  Field("password", "p") + "," + Field("title", "")),
+        Message("update-login", token + "," + origin + "," + entry + "," +
+                                    Field("password", "p")),
+        Message("generate-password", token + R"(,"length":20,"symbols":true)"),
+        Message("lock", token),
+    };
+    for (const auto& text : valid) {
+        Check(ParseError(text) == Error::None, "accepted: " + text.substr(47, 40));
+        bool refused = true;
+        for (std::size_t size = 0; size < text.size(); ++size) {
+            refused = refused && ParseError(text.substr(0, size)) == Error::BadRequest;
+        }
+        Check(refused, "every truncated form is refused");
+    }
+
+    const std::vector<std::pair<std::string, std::string>> invalid = {
+        {"empty", ""},
+        {"not an object", "[1]"},
+        {"text only", "\"status\""},
+        {"data after the object", Message("status") + "{}"},
+        {"comment", "/* x */" + Message("status")},
+        {"unknown command", Message("list-all", token)},
+        {"unknown field", Message("status", Field("extra", "x"))},
+        {"unknown number", Message("status", "\"extra\":1")},
+        {"field of another command", Message("status", token)},
+        {"missing field", Message("find-logins", token)},
+        {"duplicate field", Message("find-logins", token + "," + origin + "," + origin)},
+        {"duplicate with another type", Message("lock", token + ",\"token\":1")},
+        {"duplicate type", Message("status", Field("type", "lock"))},
+        {"nested object", Message("status", "\"x\":{}")},
+        {"array", Message("find-logins", token + ",\"origin\":[\"" + ORIGIN + "\"]")},
+        {"null", Message("find-logins", token + ",\"origin\":null")},
+        {"wrong type", Message("find-logins", token + ",\"origin\":5")},
+        {"short token", Message("lock", Field("token", "abcd"))},
+        {"upper case token", Message("lock", Field("token", std::string(64, 'A')))},
+        {"code with letters", Message("associate", Field("browser", "T") + "," +
+                                                       Field("code", "12a456"))},
+        {"browser name with a line break",
+         Message("associate", Field("browser", "a\\nb") + "," + Field("code", "123456"))},
+        {"long browser name", Message("associate", Field("browser", std::string(65, 'b')) +
+                                                       "," + Field("code", "123456"))},
+        {"password with a zero byte",
+         Message("save-login", token + "," + origin + "," + Field("username", "a") + "," +
+                                   Field("password", ZERO_BYTE) + "," + Field("title", ""))},
+        {"empty username",
+         Message("save-login", token + "," + origin + "," + Field("username", "") + "," +
+                                   Field("password", "p") + "," + Field("title", ""))},
+        {"long password",
+         Message("update-login", token + "," + origin + "," + entry + "," +
+                                     Field("password", std::string(4097, 'p')))},
+        {"long address", Message("find-logins", token + "," +
+                                     Field("origin", "https://" + std::string(300, 'a')))},
+        {"invalid UTF-8", Message("find-logins", token + "," + Field("origin", "\xff\xfe"))},
+        {"lone surrogate", Message("find-logins", token + "," + Field("origin", "\\ud800"))},
+        {"short generated password", Message("generate-password",
+                                             token + R"(,"length":7,"symbols":true)")},
+        {"long generated password", Message("generate-password",
+                                            token + R"(,"length":129,"symbols":true)")},
+        {"huge length", Message("generate-password",
+                                token + R"(,"length":4294967304,"symbols":true)")},
+        {"negative length", Message("generate-password",
+                                    token + R"(,"length":-20,"symbols":true)")},
+        {"fractional version", R"({"v":1.0,"id":")" + ID + R"(","type":"status"})"},
+        {"text version", R"({"v":"1","id":")" + ID + R"(","type":"status"})"},
+        {"missing id", R"({"v":1,"type":"status"})"},
+        {"invalid id", R"({"v":1,"id":"x","type":"status"})"},
+        {"too large", Message("status", Field("x", std::string(70000, 'x')))},
+        {"deep nesting", std::string(60000, '[')},
+    };
+    for (const auto& [name, text] : invalid) {
+        Check(ParseError(text) == Error::BadRequest, "refused: " + name);
+    }
+    Check(ParseError(R"({"v":2,"id":")" + ID + R"(","type":"future","x":"y"})") ==
+              Error::UnsupportedVersion, "another version is reported as such");
+
+    Request request;
+    BrowserProtocol::Parse(Message("unknown"), request);
+    Check(request.id == ID, "an error can be matched with its request");
+}
+
+void TestReplies() {
+    std::vector<BrowserProtocol::Login> logins(60, {ID, "user", "title"});
+    std::string reply = BrowserProtocol::LoginsReply(ID, logins, 50);
+    std::size_t count = 0;
+    for (auto at = reply.find("\"entry\""); at != std::string::npos;
+         at = reply.find("\"entry\"", at + 1)) {
+        ++count;
+    }
+    Check(count == 50 && Contains(reply, "\"truncated\":true"), "at most 50 accounts");
+
+    logins.assign(50, {ID, std::string(1024, '\x01'), std::string(1024, '"')});
+    reply = BrowserProtocol::LoginsReply(ID, logins, 50);
+    Check(reply.size() <= BrowserProtocol::MAX_MESSAGE_BYTES &&
+              Contains(reply, "\"truncated\":true") && Contains(reply, ID),
+          "a long list stays within the message limit");
+    Check(Contains(BrowserProtocol::OkReply(ID, {{"password", "\xff"}}), "\"internal\""),
+          "text that is not UTF-8 becomes an error");
+    Check(Contains(BrowserProtocol::OkReply(ID, {{"password", "a\"\\\n"}}), R"(a\"\\\n)"),
+          "special characters are escaped");
+}
+
+void TestService(const std::filesystem::path& directory) {
+    EncryptedDatabase database((directory / "vault.pqc").string(), "Synthetic-Master");
+    EncryptedDatabase::Entry entry;
+    entry.title = "Example";
+    entry.username = "ana";
+    entry.password = "synthetic-password-1";
+    entry.notes = "synthetic-note";
+    entry.email = "ana@example.com";
+    entry.origins = {ORIGIN};
+    EncryptedDatabase::Entry other = entry;
+    other.username = "other-user";
+    other.origins = {"https://other.example.com"};
+    EncryptedDatabase::Entry verifierOnly;
+    verifierOnly.title = "Old";
+    verifierOnly.username = "old-user";
+    verifierOnly.encrypted_password = std::string(64, '0');
+    verifierOnly.salt = "salt";
+    verifierOnly.origins = {"https://old.example.com"};
+    Check(database.initialize() && database.addEntry(entry) && database.addEntry(other) &&
+              database.addEntry(verifierOnly), "synthetic vault created");
+
+    std::vector<BrowserService::LogRecord> records;
+    BrowserService service([&records](const auto& record) { records.push_back(record); });
+    service.SetAccount("ana");
+    double now = 1000.0;
+    // Far enough apart to stay clear of every limit, unless a test wants to reach it.
+    const auto ask = [&](const std::string& message) {
+        now += 61.0;
+        return service.Handle(7, message, &database, now);
+    };
+    const auto askLocked = [&](const std::string& message) {
+        now += 61.0;
+        return service.Handle(7, message, nullptr, now);
+    };
+    const std::string associate =
+        Message("associate", Field("browser", "Test browser") + "," + Field("code", "123456"));
+
+    // Without approval
+    Check(Contains(ask(Message("status")).value(), "\"locked\":false"), "status: unlocked");
+    Check(Contains(askLocked(Message("status")).value(), "\"locked\":true"), "status: locked");
+    const std::string wrong = Field("token", WRONG_TOKEN);
+    const auto commands = [&](const std::string& token) {
+        const std::string site = token + "," + Field("origin", ORIGIN);
+        return std::vector<std::string>{
+            Message("find-logins", site),
+            Message("get-password", site + "," + Field("entry", entry.id)),
+            Message("save-login", site + "," + Field("username", "new") + "," +
+                                      Field("password", "p") + "," + Field("title", "")),
+            Message("update-login", site + "," + Field("entry", entry.id) + "," +
+                                        Field("password", "p")),
+            Message("generate-password", token + R"(,"length":20,"symbols":true)"),
+            Message("lock", token)};
+    };
+    for (const auto& command : commands(wrong)) {
+        Check(IsError(ask(command), "not_associated"),
+              "without approval: " + command.substr(47, 20));
+    }
+    Check(!service.HasLockRequest() && database.listEntries().size() == 3,
+          "an unknown browser changes nothing");
+
+    // Approval
+    Check(IsError(askLocked(associate), "locked"), "no approval while locked");
+    Check(!ask(associate) && service.PendingApproval()->code == "123456" &&
+              service.PendingApproval()->browser == "Test browser",
+          "the user is asked, with the code");
+    const unsigned firstQuestion = service.PendingApproval()->number;
+    Check(IsError(ask(associate), "rate_limited"), "only one question at a time");
+    auto decided = service.Decide(false, &database, now - 30.0);
+    Check(decided && decided->connection == 7 && IsError(decided->text, "denied") &&
+              service.BrowserCount() == 0, "a denied browser gets no token");
+    Check(!service.Decide(true, &database, now), "a question is answered once");
+
+    Check(!ask(associate) && service.PendingApproval()->number != firstQuestion,
+          "each question is distinct");
+    Check(!service.Expire(&database, now + 59.0), "the question stays for a minute");
+    decided = service.Decide(true, &database, now + 60.0);
+    Check(decided && IsError(decided->text, "timeout") && service.BrowserCount() == 0,
+          "a late approval is not accepted");
+    ask(associate);
+    decided = service.Expire(nullptr, now);
+    Check(decided && IsError(decided->text, "locked") && !service.PendingApproval(),
+          "locking withdraws the question");
+    ask(associate);
+    service.CancelPending();
+    Check(!service.Decide(true, &database, now), "a closed browser withdraws the question");
+
+    ask(associate);
+    decided = service.Decide(true, &database, now);
+    Check(decided && IsOk(decided->text), "an approved browser receives a token");
+    const std::string secret = Value(decided->text, "token");
+    const std::string token = Field("token", secret);
+    const std::string site = token + "," + Field("origin", ORIGIN);
+    Check(secret.size() == 64 && secret != WRONG_TOKEN, "the token has 256 bits");
+    ask(associate);
+    decided = service.Decide(true, &database, now);
+    Check(Value(decided->text, "token") != secret && service.BrowserCount() == 2,
+          "another approval gives another token");
+
+    // Reading
+    std::string reply = ask(Message("find-logins", site)).value();
+    Check(IsOk(reply) && Contains(reply, entry.id) && Contains(reply, "\"ana\""),
+          "accounts of this website are found");
+    Check(!Contains(reply, other.id) && !Contains(reply, "other-user"),
+          "accounts of other websites are not listed");
+    Check(!Contains(reply, "synthetic-password") && !Contains(reply, "synthetic-note") &&
+              !Contains(reply, "ana@example.com"), "the list has no password, note or e-mail");
+    for (const char* address :
+         {"https://example.com", "https://login.example.com.evil.test",
+          "https://login.example.com:8443", "https://sub.login.example.com"}) {
+        reply = ask(Message("find-logins", token + "," + Field("origin", address))).value();
+        Check(IsOk(reply) && Contains(reply, "\"logins\":[]"),
+              std::string("no account for ") + address);
+    }
+    for (const char* address :
+         {"http://login.example.com", "login.example.com", "https://login.example.com/",
+          "https://LOGIN.example.com", "https://login.example.com/path", "null",
+          "https://user@login.example.com"}) {
+        Check(IsError(ask(Message("find-logins", token + "," + Field("origin", address))),
+                      "bad_request"), std::string("not an exact origin: ") + address);
+    }
+    reply = ask(Message("get-password", site + "," + Field("entry", entry.id))).value();
+    Check(IsOk(reply) && Value(reply, "password") == "synthetic-password-1" &&
+              Value(reply, "username") == "ana" && !Contains(reply, "synthetic-note"),
+          "the password of the chosen account is returned");
+    Check(IsError(ask(Message("get-password", site + "," + Field("entry", other.id))),
+                  "origin_mismatch"), "an entry of another website is refused");
+    Check(IsError(ask(Message("get-password", site + "," + Field("entry", ID))), "not_found"),
+          "an unknown entry is refused");
+    Check(IsError(ask(Message("get-password",
+                              token + "," + Field("origin", "https://old.example.com") + "," +
+                                  Field("entry", verifierOnly.id))), "no_password"),
+          "an older entry without a readable password is reported");
+
+    // Writing
+    const auto save = [&](const std::string& user, const std::string& title) {
+        return Message("save-login", site + "," + Field("username", user) + "," +
+                                         Field("password", "synthetic-password-2") + "," +
+                                         Field("title", title));
+    };
+    service.TakeVaultChange();
+    Check(IsError(ask(save("ana", "")), "already_exists") && !service.TakeVaultChange(),
+          "an existing account is not overwritten");
+    reply = ask(save("maria", "")).value();
+    EncryptedDatabase::Entry saved;
+    Check(IsOk(reply) && database.getEntry(Value(reply, "entry"), saved) &&
+              saved.username == "maria" && saved.password == "synthetic-password-2" &&
+              saved.title == "login.example.com" && saved.origins.size() == 1 &&
+              saved.origins[0] == ORIGIN && service.TakeVaultChange(),
+          "a new account is saved for this website only");
+
+    const std::string update = Message("update-login", site + "," + Field("entry", entry.id) +
+                                           "," + Field("password", "synthetic-password-3"));
+    const auto current = [&] {
+        EncryptedDatabase::Entry stored;
+        database.getEntry(entry.id, stored);
+        return stored;
+    };
+    Check(!ask(update) && service.PendingApproval()->username == "ana" &&
+              service.PendingApproval()->origin == ORIGIN &&
+              current().password == "synthetic-password-1",
+          "replacing a password asks the user first");
+    decided = service.Decide(false, &database, now);
+    Check(IsError(decided->text, "denied") && current().password == "synthetic-password-1",
+          "a denied update changes nothing");
+    ask(update);
+    decided = service.Decide(true, &database, now);
+    Check(IsOk(decided->text) && current().password == "synthetic-password-3" &&
+              current().notes == "synthetic-note" && service.TakeVaultChange(),
+          "an approved update changes only the password");
+    Check(IsError(ask(Message("update-login", site + "," + Field("entry", other.id) + "," +
+                                  Field("password", "p"))), "origin_mismatch"),
+          "an update for another website is refused without a question");
+    ask(update);
+    EncryptedDatabase::Entry moved = current();
+    moved.origins = {"https://moved.example.com"};
+    database.updateEntry(moved);
+    decided = service.Decide(true, &database, now);
+    Check(IsError(decided->text, "origin_mismatch"),
+          "the website is checked again at approval");
+
+    // Generator
+    const auto generate = [&](const std::string& options) {
+        return Value(ask(Message("generate-password", token + "," + options)).value(),
+                     "password");
+    };
+    const std::string plain = generate(R"("length":128,"symbols":false)");
+    Check(plain.size() == 128 &&
+              plain.find_first_of("!@#$%^&*") == std::string::npos, "password without symbols");
+    std::set<char> seen;
+    for (const char c : GeneratePassword(20000)) seen.insert(c);
+    Check(seen.size() == 70, "every character can be generated");
+
+    // Limits
+    now += 100.0;
+    bool allowed = true;
+    for (int i = 0; i < 10; ++i) {
+        allowed = allowed && IsOk(service.Handle(7, Message("status"), &database, now));
+    }
+    Check(allowed && IsError(service.Handle(7, Message("status"), &database, now + 0.9),
+                             "rate_limited") &&
+              IsOk(service.Handle(7, Message("status"), &database, now + 1.1)),
+          "ten requests in a second");
+    now += 100.0;
+    const std::string get = Message("get-password",
+        token + "," + Field("origin", "https://other.example.com") + "," +
+            Field("entry", other.id));
+    for (int i = 0; i < 10; ++i) {
+        allowed = allowed && IsOk(service.Handle(7, get, &database, now + i));
+    }
+    Check(allowed && IsError(service.Handle(7, get, &database, now + 30.0), "rate_limited") &&
+              IsOk(service.Handle(7, get, &database, now + 61.0)),
+          "ten passwords in a minute");
+    now += 200.0;
+    for (int i = 0; i < 5; ++i) {
+        service.Handle(7, associate, &database, now + i);
+        service.Decide(false, &database, now + i);
+    }
+    Check(IsError(service.Handle(7, associate, &database, now + 10.0), "rate_limited"),
+          "five questions in a minute");
+
+    // Locking
+    Check(IsOk(ask(Message("lock", token))) && service.TakeLockRequest() &&
+              !service.TakeLockRequest(), "an approved browser can lock the vault");
+    for (const auto& command : commands(token)) {
+        Check(IsError(askLocked(command), "locked"), "locked: " + command.substr(47, 20));
+    }
+    database.lock();
+    for (const auto& command : commands(token)) {
+        Check(IsError(ask(command), "locked"),
+              "locked vault still referenced: " + command.substr(47, 20));
+    }
+
+    // Accounts
+    EncryptedDatabase reopened((directory / "vault.pqc").string(), "Synthetic-Master");
+    Check(reopened.initialize(), "vault reopened");
+    const auto askReopened = [&](const std::string& message) {
+        now += 61.0;
+        return service.Handle(7, message, &reopened, now);
+    };
+    service.SetAccount("ana");
+    Check(IsOk(askReopened(Message("find-logins", site))), "approval lasts after a lock");
+    service.SetAccount("maria");
+    Check(service.BrowserCount() == 0 &&
+              IsError(askReopened(Message("find-logins", site)), "not_associated"),
+          "another account does not inherit the approval");
+
+    // Log
+    bool clean = !records.empty();
+    std::set<std::string> results;
+    for (const auto& record : records) {
+        results.insert(BrowserProtocol::ErrorName(record.result));
+        clean = clean && record.command != Command::Status;
+    }
+    Check(clean && results.count("ok") == 1 && results.count("denied") == 1 &&
+              results.count("not_associated") == 1 && results.count("locked") == 1,
+          "accepted and refused requests are logged");
+
+    const auto logFile = directory / "access.log";
+    const BrowserLog log(logFile);
+    for (const auto& record : records) log.Write(record);
+    std::ifstream input(logFile);
+    const std::string text((std::istreambuf_iterator<char>(input)), {});
+    Check(Contains(text, "Test browser\t" + ORIGIN + "\tget-password\tok"),
+          "the log names the browser, website, command and result");
+    bool secretFound = false;
+    for (const auto& word : {std::string("ana"), std::string("maria"), std::string("other-user"),
+                             std::string("synthetic-"), secret, entry.id}) {
+        secretFound = secretFound || Contains(text, word);
+    }
+    Check(!secretFound, "the log has no usernames, passwords, tokens or identifiers");
+#ifndef _WIN32
+    Check((std::filesystem::status(logFile).permissions() & std::filesystem::perms(0777)) ==
+              std::filesystem::perms(0600), "the log is private");
+#endif
+    std::filesystem::resize_file(logFile, BrowserLog::MAX_BYTES);
+    log.Write(records.front());
+    Check(std::filesystem::file_size(logFile) < 1000 &&
+              std::filesystem::exists(logFile.string() + ".1"), "the log has a maximum size");
+}
+
+} // namespace
+
+int main() {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("pqcwallet-browser-service-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    TestParser();
+    TestReplies();
+    TestService(directory);
+    std::filesystem::remove_all(directory);
+    std::cout << (failures == 0 ? "All browser service tests passed" : "Some tests FAILED")
+              << std::endl;
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

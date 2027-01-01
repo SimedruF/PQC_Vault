@@ -20,6 +20,7 @@
 #include "Settings.h"
 #include "FileDropQueue.h"
 #include "AutoLock.h"
+#include "BrowserIntegration.h"
 #include "InstanceLock.h"
 #include "SystemLockMonitor.h"
 #include "UiPrivacy.h"
@@ -135,10 +136,12 @@ int main() {
 
     SystemLockMonitor systemMonitor;
     AutoLock autoLock(AutoLock::Now());
+    BrowserIntegration browser([] { glfwPostEmptyEvent(); });
 
     // Every end of a session passes through here, whatever caused it.
     const auto endSession = [&](std::optional<LockReason> reason) {
         isLoggedIn = false;
+        browser.SessionEnded(!reason);
         UiPrivacy::ForgetSession();
         if (reason) {
             loginWindow.ShowLocked(LockMessage(*reason));
@@ -173,6 +176,24 @@ int main() {
             }
         }
         systemMonitor.AllowSuspend();
+
+        // Requests from a browser do not count as activity of the user.
+        if (!alreadyRunning) {
+            browser.Update(settings.GetEnableBrowser(), settings.GetEnableLogging(),
+                           walletWindow.GetDatabase());
+            if (browser.TakeLockRequest() && isLoggedIn) {
+                walletWindow.RequestLock();
+                endSession(LockReason::Manual);
+                printf("Session locked.\n");
+            }
+            if (browser.TakeVaultChange()) {
+                walletWindow.RefreshVault();
+            }
+            if (browser.TakeAttention()) {
+                glfwRequestWindowAttention(window);
+            }
+            walletWindow.SetBrowserStatus(browser.StatusText());
+        }
 
         if (minimized) {
             walletWindow.UpdateInBackground();
@@ -224,6 +245,7 @@ int main() {
                 if (loginWindow.IsLoginSuccessful()) {
                     isLoggedIn = true;
                     walletWindow.SetUserInfo(loginWindow.GetUsername(), loginWindow.GetPassword());
+                    browser.SessionOpened(loginWindow.GetUsername());
                     glfwSetWindowTitle(window, "PQC Wallet - Unlocked");
                     printf("Login successful!\n");
                     printf("Welcome, %s!\n", loginWindow.GetUsername().c_str());
@@ -243,6 +265,8 @@ int main() {
                 const bool locked = walletWindow.IsLocked();
                 endSession(locked ? std::optional(LockReason::Manual) : std::nullopt);
                 printf(locked ? "Session locked.\n" : "User logged out.\n");
+            } else {
+                browser.DrawApproval(walletWindow.GetDatabase());
             }
         }
 
@@ -267,6 +291,7 @@ int main() {
     }
 
     // Cleanup
+    browser.Stop();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

@@ -62,6 +62,7 @@ public:
     int GetBackupRetentionDays() const { return backupRetentionDays; }
     bool GetEnableLogging() const { return enableLogging; }
     int GetAutoLockMinutes() const { return autoLockMinutes; }
+    bool GetEnableBrowser() const { return enableBrowser; }
     std::string GetTheme() const { return theme; }
     
     // Setters
@@ -70,6 +71,7 @@ public:
     void SetBackupRetentionDays(int value) { backupRetentionDays = value; }
     void SetEnableLogging(bool value) { enableLogging = value; }
     void SetAutoLockMinutes(int value) { autoLockMinutes = value; }
+    void SetEnableBrowser(bool value) { enableBrowser = value; }
     void SetTheme(const std::string& value) { theme = value; themeChanged = true; }
     
     // Theme application
@@ -139,6 +141,7 @@ private:
     bool enableAutoBackup;
     int backupRetentionDays;
     bool enableLogging;
+    bool enableBrowser;         // Local socket for the browser extension
     int autoLockMinutes;        // Idle time before the vault locks
     std::string theme;          // "Dark", "Light", "Auto"
     

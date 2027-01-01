@@ -26,6 +26,12 @@ public:
     void SetSecondsUntilLock(double seconds) { secondsUntilLock = seconds; }
     // Work that must continue while the application is minimized.
     void UpdateInBackground();
+
+    // The open vault, or null while it is locked.
+    EncryptedDatabase* GetDatabase() const { return encryptedDatabase.get(); }
+    // Show changes that were made outside the vault window.
+    void RefreshVault();
+    void SetBrowserStatus(const std::string& status) { browserStatus = status; }
     
 private:
     std::string currentUser;
@@ -33,6 +39,7 @@ private:
     bool shouldClose;
     bool locked = false;
     double secondsUntilLock = 0.0;
+    std::string browserStatus;
     bool showSettings;
     bool showArchive;
     bool showCreateArchiveDialog;
@@ -62,6 +69,7 @@ private:
     bool tempEnableAutoBackup;
     int tempBackupRetentionDays;
     bool tempEnableLogging;
+    bool tempEnableBrowser = false;
     int tempAutoLockMinutes = AutoLock::DEFAULT_MINUTES;
     int tempThemeIndex;
     

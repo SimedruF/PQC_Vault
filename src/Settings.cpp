@@ -31,6 +31,7 @@ void Settings::ResetToDefaults() {
     backupRetentionDays = 30;
     enableLogging = true;
     autoLockMinutes = AutoLock::DEFAULT_MINUTES;
+    enableBrowser = false;
     theme = "Dark";
     themeChanged = false;
 }
@@ -130,6 +131,8 @@ bool Settings::ParseSettingsLine(const std::string& line) {
         enableLogging = (value == "true" || value == "1");
     } else if (key == "autoLockMinutes") {
         autoLockMinutes = AutoLock::ParseMinutes(value);
+    } else if (key == "enableBrowser") {
+        enableBrowser = (value == "true" || value == "1");
     } else if (key == "theme") {
         if (value == "Dark" || value == "Light" || value == "Auto") {
             theme = value;
@@ -155,6 +158,7 @@ bool Settings::SaveSettings() {
     contents << "backupRetentionDays=" << backupRetentionDays << "\n";
     contents << "enableLogging=" << (enableLogging ? "true" : "false") << "\n";
     contents << "autoLockMinutes=" << autoLockMinutes << "\n";
+    contents << "enableBrowser=" << (enableBrowser ? "true" : "false") << "\n";
     contents << "theme=" << theme << "\n";
 
     if (!AtomicFile::Write(filePath, contents.str())) {

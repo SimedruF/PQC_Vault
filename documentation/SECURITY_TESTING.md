@@ -2,7 +2,7 @@
 
 ## Acoperire
 
-Suita conține 13 teste CTest; `system_lock_monitor` cere libdbus și
+Suita conține 17 teste CTest pe Linux; `system_lock_monitor` cere libdbus și
 `dbus-run-session`. Pe lângă fluxurile criptografice și tranzacționale
 existente, sunt verificate acum:
 
@@ -15,11 +15,16 @@ existente, sunt verificate acum:
   512 MiB per intrare de arhivă și 1 GiB per container criptat;
 - scrierea și înlocuirea atomică, inclusiv erorile simulate înainte de publicare;
 - [blocarea sesiunii](SESSION_LOCK.md): cereri refuzate, memorie ștearsă, semnale de
-  sistem simulate și instanța unică.
+  sistem simulate și instanța unică;
+- [conexiunea cu browserul](BROWSER_PROTOCOL.md): mesaje refuzate, aprobare, potrivirea
+  exactă a site-ului, limite, blocare, jurnal și socketul local;
+- [`pqcwallet-bridge`](../browser_bridge/README.md): programul real, pornit ca de browser,
+  și instalarea într-un HOME temporar.
 
 `FormatValidation` este folosit de fluxurile reale de încărcare înainte de
 operațiile criptografice costisitoare și de același harness libFuzzer. Astfel,
-fuzzing-ul nu testează o copie simplificată a parserului.
+fuzzing-ul nu testează o copie simplificată a parserului. Mesajele browserului au un
+harness separat, `browser_protocol_fuzz`, cu corpusul din `fuzz/browser_corpus/`.
 
 ## Teste normale
 

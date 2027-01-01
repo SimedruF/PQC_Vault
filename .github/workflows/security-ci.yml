@@ -88,12 +88,15 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DBUILD_TESTING=OFF \
             -DPQCWALLET_BUILD_FUZZERS=ON
-          cmake --build build/fuzz --target format_parser_fuzz --parallel 2
+          cmake --build build/fuzz --target format_parser_fuzz browser_protocol_fuzz --parallel 2
       - name: Run bounded fuzzing campaign
         run: |
           mkdir -p build/fuzz-corpus
           cp -R fuzz/corpus/. build/fuzz-corpus/
           build/fuzz/format_parser_fuzz build/fuzz-corpus -runs=20000 -max_len=1048576 -timeout=10
+          mkdir -p build/fuzz-browser-corpus
+          cp -R fuzz/browser_corpus/. build/fuzz-browser-corpus/
+          build/fuzz/browser_protocol_fuzz build/fuzz-browser-corpus -runs=100000 -max_len=70000 -timeout=10
 
   windows-build-and-atomic-write:
     name: Windows Release and atomic replacement

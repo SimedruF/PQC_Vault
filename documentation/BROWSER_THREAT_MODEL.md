@@ -1,6 +1,6 @@
 # Extensia de browser: model de amenințare
 
-Redactat la 1 ianuarie 2027, înainte de implementare. Protocolul este descris în
+Redactat la 1 ianuarie 2027, înainte de implementare; serverul local există acum. Protocolul este descris în
 [BROWSER_PROTOCOL.md](BROWSER_PROTOCOL.md).
 
 ## Ce protejăm
@@ -18,7 +18,7 @@ Redactat la 1 ianuarie 2027, înainte de implementare. Protocolul este descris �
 | Iframe de pe alt site | Fără completare în iframe-uri cu altă origine | Unele login-uri legitime din iframe nu vor merge |
 | Clickjacking, câmpuri ascunse | Alegerea contului în popup-ul extensiei; câmpurile invizibile sunt ignorate | Detectarea vizibilității nu este perfectă |
 | Redirecționare în timpul completării | Adresa este reverificată înainte de completare | Interval foarte scurt între verificare și completare |
-| Altă extensie | Manifestul acceptă numai identificatorul extensiei PQCWallet | O extensie cu acces la pagină poate citi câmpurile completate |
+| Altă extensie | Manifestul acceptă numai identificatorul extensiei PQCWallet; browserul este aprobat în aplicație | Identificatorul poate fi copiat de o extensie neîmpachetată; o extensie cu acces la pagină poate citi câmpurile completate |
 | Pagină care trimite mesaje extensiei | Adresa vine de la browser, nu din pagină; fără mesaje externe | Defecte în extensie sau în browser |
 | Alt utilizator al calculatorului | Director 0700, socket 0600, `SO_PEERCRED` | Administratorul are oricum acces |
 | Program ostil al aceluiași utilizator | Aprobare, jeton, limitarea cererilor, blocare automată | **Neacoperit:** poate citi jetonul din profilul browserului sau memoria aplicației |
@@ -33,7 +33,7 @@ de operare. Nu există trafic de rețea de capturat, deci nu se aplică scenariu
 „harvest now, decrypt later” și nu este necesar un schimb de chei. Un strat
 suplimentar de criptare nu ar opri un program al aceluiași utilizator.
 
-Jetonul de asociere are 256 de biți aleatorii. Seiful păstrează numai SHA-256 al
+Jetonul de asociere are 256 de biți aleatorii. PQCWallet păstrează numai SHA-256 al
 lui, ceea ce este suficient pentru o valoare aleatorie, nu și pentru o parolă.
 
 ## Concluzie
