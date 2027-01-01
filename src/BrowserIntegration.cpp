@@ -30,16 +30,13 @@ BrowserIntegration::BrowserIntegration(std::function<void()> wake)
 
 void BrowserIntegration::Stop() {
     server_.Stop();
-    service_.Forget();
+    service_.CancelPending();
 }
 
-void BrowserIntegration::SessionEnded(bool logged_out) {
+void BrowserIntegration::SessionEnded() {
     server_.DropReplies(lock_connection_);
     lock_connection_ = 0;
     Send(service_.Expire(nullptr, Now()));
-    if (logged_out) {
-        service_.SetAccount("");
-    }
 }
 
 void BrowserIntegration::Send(const std::optional<BrowserService::Reply>& reply) {
@@ -48,10 +45,11 @@ void BrowserIntegration::Send(const std::optional<BrowserService::Reply>& reply)
     }
 }
 
-void BrowserIntegration::Update(bool enabled, bool logging, EncryptedDatabase* database) {
-    logging_ = logging;
+void BrowserIntegration::Update(const Settings& settings, EncryptedDatabase* database) {
+    logging_ = settings.GetEnableLogging();
+    service_.SetConfirmPasswords(settings.GetConfirmBrowserPasswords());
     const double now = Now();
-    if (!enabled) {
+    if (!settings.GetEnableBrowser()) {
         if (server_.IsRunning()) {
             Stop();
         }
@@ -125,7 +123,7 @@ void BrowserIntegration::DrawApproval(EncryptedDatabase* database) {
     const Settings& settings = Settings::Instance();
     if (approval->command == BrowserProtocol::Command::Associate) {
         settings.DialogHeader(Settings::UiIcon::Lock, "Connect a browser?",
-                              "It will be able to request passwords from this vault.");
+                              "It will be able to request passwords until you revoke it in Settings.");
         ImGui::TextWrapped("Name given by the browser: %s", approval->browser.c_str());
         ImGui::Spacing();
         ImGui::Text("Code: %s %s", approval->code.substr(0, 3).c_str(),
@@ -134,8 +132,13 @@ void BrowserIntegration::DrawApproval(EncryptedDatabase* database) {
         ImGui::TextWrapped("Approve only if you started this and the browser shows the same "
                            "code.");
     } else {
-        settings.DialogHeader(Settings::UiIcon::Warning, "Replace a saved password?",
-                              "The current password will be lost.");
+        if (approval->command == BrowserProtocol::Command::GetPassword) {
+            settings.DialogHeader(Settings::UiIcon::Lock, "Send a password?",
+                                  "Approve only if you are signing in now.");
+        } else {
+            settings.DialogHeader(Settings::UiIcon::Warning, "Replace a saved password?",
+                                  "The current password will be lost.");
+        }
         ImGui::TextWrapped("Website: %s", approval->origin.c_str());
         ImGui::TextWrapped("Username: %s", approval->username.c_str());
         ImGui::TextWrapped("Requested by: %s", approval->browser.c_str());
@@ -163,9 +166,6 @@ std::string BrowserIntegration::StatusText() const {
     if (!error_.empty()) {
         return error_;
     }
-    if (!server_.IsRunning()) {
-        return "Off. No browser can connect.";
-    }
-    const std::size_t count = service_.BrowserCount();
-    return "On. Approved browsers: " + std::to_string(count) + ".";
+    return server_.IsRunning() ? "On. Approved browsers can connect."
+                               : "Off. No browser can connect.";
 }

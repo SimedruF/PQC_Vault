@@ -35,8 +35,8 @@ Browserul pornește programul numai pentru extensiile din manifest:
 - Chrome, Chromium, Brave: `fbjfbfppdmjogofdlcimdomalooenobp`
 - Firefox: `extension@pqcwallet.local`
 
-Identificatorul Chromium rezultă din cheia publică de mai jos, care va fi câmpul `key`
-din manifestul extensiei:
+Identificatorul Chromium rezultă din cheia publică de mai jos, care este câmpul `key`
+din manifestul [extensiei](../browser_extension/README.md):
 
 ```text
 MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApEaufD8Evygb4K6QPKtbb2js+g9EVvuIdhtdanOMcPOyfSpJ8quEumkiKFqL/QLCck+Rl1Yva/PbP0HZiDrsXjSmdNAc2SLBRUV+3rgZ4eGGaEkEq4ubCP/nwLqhK8nJ4AtkPW2T1QcMDaEr2cF1pqtztddy+yvPIRNqvZaA+zGEq397xz+k7BsMvEL5EGG0TaMcoyEyzBFZRQkfveWDPtnxHBuKUr+OmBkcU7wsLo2ha8x6sz/zPJLOsrZezvOPJ597J5rdvGvUvmcAZTFe/C/4QM2Ay1UUUrrEk+lrQUjotw+WL970l2rnsKGZVKGTe9/V5pSr31JS3HE5HYpVHQIDAQAB

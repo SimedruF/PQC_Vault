@@ -205,7 +205,7 @@ int main() {
                 success &= Expect(reopened.importBackup(path.string(), recoveryKey) &&
                                   restoresBob(), "restore an older backup");
                 success &= Expect(ReadAll(path) == backupBytes &&
-                                  LegacyFixture::Magic(databasePath) == "PQCDB004",
+                                  LegacyFixture::Magic(databasePath) == "PQCDB005",
                                   "restore writes the current format and keeps the backup file");
             }
         }

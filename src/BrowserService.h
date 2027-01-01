@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -13,12 +12,11 @@
 #include "EncryptedDatabase.h"
 
 // Decides what a browser receives. Runs on the main thread, next to the vault, and
-// does not know about sockets or windows. Times are seconds from a steady clock.
+// does not know about sockets or windows. The approved browsers are in the vault. Times are seconds from a steady clock.
 class BrowserService {
 public:
     static constexpr double APPROVAL_SECONDS = 60.0;
     static constexpr std::size_t MAX_LOGINS = 50;
-    static constexpr std::size_t MAX_BROWSERS = 16;
 
     struct LogRecord {
         std::string browser; // Empty if the browser is not approved
@@ -35,22 +33,21 @@ public:
     // A decision that only the user can make, shown by the application.
     struct Approval {
         unsigned number; // Different for every question
-        BrowserProtocol::Command command; // Associate or UpdateLogin
+        BrowserProtocol::Command command; // Associate, UpdateLogin or GetPassword
         std::string browser;
         std::string code;     // Associate
-        std::string origin;   // UpdateLogin
-        std::string username; // UpdateLogin
+        std::string origin;   // UpdateLogin, GetPassword
+        std::string username; // UpdateLogin, GetPassword
     };
 
     explicit BrowserService(std::function<void(const LogRecord&)> log = {})
         : log_(std::move(log)) {}
-    ~BrowserService() { Forget(); }
 
     BrowserService(const BrowserService&) = delete;
     BrowserService& operator=(const BrowserService&) = delete;
 
-    // Approved browsers belong to one account. Another account starts with none.
-    void SetAccount(const std::string& account);
+    // Ask the user before every password that a browser receives.
+    void SetConfirmPasswords(bool confirm) { confirm_passwords_ = confirm; }
 
     // Returns the reply, or nothing while the user has to decide. database is null
     // while the vault is locked.
@@ -65,23 +62,12 @@ public:
     // The browser is gone; there is nobody to answer.
     void CancelPending() { pending_.reset(); }
 
-    // Revokes every browser.
-    void Forget();
-    std::size_t BrowserCount() const { return browsers_.size(); }
-
     // True once after a browser asked for a lock, or changed the vault.
     bool HasLockRequest() const { return lock_requested_; }
     bool TakeLockRequest() { return std::exchange(lock_requested_, false); }
     bool TakeVaultChange() { return std::exchange(vault_changed_, false); }
 
 private:
-    using Digest = std::array<std::uint8_t, 32>;
-
-    struct Browser {
-        std::string name;
-        Digest token_hash;
-    };
-
     struct Pending {
         std::uint64_t connection;
         BrowserProtocol::Request request;
@@ -102,7 +88,6 @@ private:
         std::deque<double> accepted_;
     };
 
-    const Browser* FindBrowser(const std::string& token) const;
     void Log(const BrowserProtocol::Request& request, const std::string& browser,
              BrowserProtocol::Error result) const;
     BrowserProtocol::Error Execute(const BrowserProtocol::Request& request,
@@ -112,8 +97,7 @@ private:
     Reply Finish(const Pending& pending, BrowserProtocol::Error error, std::string reply);
 
     std::function<void(const LogRecord&)> log_;
-    std::string account_;
-    std::vector<Browser> browsers_;
+    bool confirm_passwords_ = false;
     std::optional<Pending> pending_;
     unsigned questions_ = 0;
     bool lock_requested_ = false;

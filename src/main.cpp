@@ -141,7 +141,7 @@ int main() {
     // Every end of a session passes through here, whatever caused it.
     const auto endSession = [&](std::optional<LockReason> reason) {
         isLoggedIn = false;
-        browser.SessionEnded(!reason);
+        browser.SessionEnded();
         UiPrivacy::ForgetSession();
         if (reason) {
             loginWindow.ShowLocked(LockMessage(*reason));
@@ -179,8 +179,7 @@ int main() {
 
         // Requests from a browser do not count as activity of the user.
         if (!alreadyRunning) {
-            browser.Update(settings.GetEnableBrowser(), settings.GetEnableLogging(),
-                           walletWindow.GetDatabase());
+            browser.Update(settings, walletWindow.GetDatabase());
             if (browser.TakeLockRequest() && isLoggedIn) {
                 walletWindow.RequestLock();
                 endSession(LockReason::Manual);
@@ -245,7 +244,6 @@ int main() {
                 if (loginWindow.IsLoginSuccessful()) {
                     isLoggedIn = true;
                     walletWindow.SetUserInfo(loginWindow.GetUsername(), loginWindow.GetPassword());
-                    browser.SessionOpened(loginWindow.GetUsername());
                     glfwSetWindowTitle(window, "PQC Wallet - Unlocked");
                     printf("Login successful!\n");
                     printf("Welcome, %s!\n", loginWindow.GetUsername().c_str());

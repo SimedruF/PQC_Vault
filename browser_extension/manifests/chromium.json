@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "PQC Wallet",
+  "version": "0.1.0",
+  "description": "Fills logins from PQC Wallet on this computer.",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "64": "icons/64.png",
+    "256": "icons/256.png"
+  },
+  "action": {
+    "default_title": "PQC Wallet",
+    "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "permissions": [
+    "activeTab",
+    "nativeMessaging",
+    "scripting",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      }
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApEaufD8Evygb4K6QPKtbb2js+g9EVvuIdhtdanOMcPOyfSpJ8quEumkiKFqL/QLCck+Rl1Yva/PbP0HZiDrsXjSmdNAc2SLBRUV+3rgZ4eGGaEkEq4ubCP/nwLqhK8nJ4AtkPW2T1QcMDaEr2cF1pqtztddy+yvPIRNqvZaA+zGEq397xz+k7BsMvEL5EGG0TaMcoyEyzBFZRQkfveWDPtnxHBuKUr+OmBkcU7wsLo2ha8x6sz/zPJLOsrZezvOPJ597J5rdvGvUvmcAZTFe/C/4QM2Ay1UUUrrEk+lrQUjotw+WL970l2rnsKGZVKGTe9/V5pSr31JS3HE5HYpVHQIDAQAB",
+  "minimum_chrome_version": "127",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}

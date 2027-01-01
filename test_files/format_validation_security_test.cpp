@@ -209,6 +209,7 @@ int main() {
         {"PQCDB002", 2, 32768, FormatValidation::ValidateDatabaseFile},
         {"PQCDB003", 3, 131072, FormatValidation::ValidateDatabaseFile},
         {"PQCDB004", 4, 131072, FormatValidation::ValidateDatabaseFile},
+        {"PQCDB005", 5, 131072, FormatValidation::ValidateDatabaseFile},
         {"PQCBKP01", 1, 32768, FormatValidation::ValidateBackupFile},
         {"PQCBKP02", 2, 131072, FormatValidation::ValidateBackupFile},
         {"PQCBKP03", 3, 131072, FormatValidation::ValidateBackupFile},

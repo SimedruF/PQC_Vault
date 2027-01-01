@@ -2,7 +2,7 @@
 
 ## Acoperire
 
-Suita conține 17 teste CTest pe Linux; `system_lock_monitor` cere libdbus și
+Suita conține 18 teste CTest pe Linux; `system_lock_monitor` cere libdbus și
 `dbus-run-session`. Pe lângă fluxurile criptografice și tranzacționale
 existente, sunt verificate acum:
 
@@ -19,7 +19,9 @@ existente, sunt verificate acum:
 - [conexiunea cu browserul](BROWSER_PROTOCOL.md): mesaje refuzate, aprobare, potrivirea
   exactă a site-ului, limite, blocare, jurnal și socketul local;
 - [`pqcwallet-bridge`](../browser_bridge/README.md): programul real, pornit ca de browser,
-  și instalarea într-un HOME temporar.
+  și instalarea într-un HOME temporar;
+- [extensia](../browser_extension/README.md), într-un browser real fără fereastră, pe pagini
+  normale și ostile. Cere Node.js și Chrome, Chromium sau Brave; altfel este omisă.
 
 `FormatValidation` este folosit de fluxurile reale de încărcare înainte de
 operațiile criptografice costisitoare și de același harness libFuzzer. Astfel,

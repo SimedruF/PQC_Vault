@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PQC Wallet: connection and options</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body class="page">
+  <h1>PQC Wallet</h1>
+
+  <h2>Connection</h2>
+  <p id="status" role="status">Checking…</p>
+  <div id="pairing" hidden>
+    <p>Approve this browser in PQC Wallet, only if it shows the same code:</p>
+    <p id="code" class="code"></p>
+    <p class="muted">Keep this page open until you have answered.</p>
+  </div>
+  <div class="actions"><button id="connect" class="primary">Connect</button></div>
+  <p class="muted">To disconnect, revoke this browser in PQC Wallet, under Settings.</p>
+
+  <h2>Icon in login fields</h2>
+  <label><input type="checkbox" id="icons"> Show an icon that opens the list of accounts</label>
+  <p class="muted">Needs access to every HTTPS page. Without it, the extension sees a page only
+    when you open it from the toolbar or with the shortcut. Reload the pages already open.</p>
+
+  <h2>Shortcut</h2>
+  <p><span id="shortcut"></span> You can change it in the extension shortcuts of the browser.</p>
+</body>
+</html>

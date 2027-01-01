@@ -144,7 +144,7 @@ int main() {
         const fs::path databasePath = testRoot / "vault.pqc";
         EncryptedDatabase database(databasePath.string(), password);
         success &= Expect(database.initialize(), "create encrypted database");
-        success &= Expect(HasMagic(databasePath, "PQCDB004"), "write PQCDB004 header");
+        success &= Expect(HasMagic(databasePath, "PQCDB005"), "write PQCDB005 header");
 
         const std::vector<uint8_t> emptyDatabaseEncryption = ReadAll(databasePath);
         auto alice = MakeEntry("alice");
@@ -426,7 +426,7 @@ int main() {
                                   "interrupted migration keeps the file usable: " + name);
             }
             EncryptedDatabase migrated(path.string(), password);
-            success &= Expect(migrated.initialize() && HasMagic(path, "PQCDB004") &&
+            success &= Expect(migrated.initialize() && HasMagic(path, "PQCDB005") &&
                               LegacyFixture::ScryptN(path) == 131072 &&
                               !fs::exists(path.string() + ".recovery"), "migrate " + name);
             const std::vector<uint8_t> migratedBytes = ReadAll(path);
@@ -471,6 +471,166 @@ int main() {
                               "modified file is rejected and not migrated: " + name);
         }
 
+        // Approved browsers
+        {
+            const fs::path path = testRoot / "browsers.pqc";
+            EncryptedDatabase vault(path.string(), password);
+            auto entry = MakeEntry("ana");
+            success &= Expect(vault.initialize() && vault.addEntry(entry), "create a vault");
+            EncryptedDatabase::Browser browser;
+            browser.name = "Test \"browser\"";
+            browser.token_hash = std::string(64, 'a');
+            browser.created_at = "100";
+
+            const auto before = ReadAll(path);
+            AtomicFile::Testing::FailNextWriteBeforeReplace();
+            success &= Expect(!vault.addBrowser(browser) && browser.id.empty() &&
+                              vault.listBrowsers().empty() && ReadAll(path) == before,
+                              "an approval that cannot be saved is not kept");
+            for (const auto& [name, hash, date] :
+                 {std::array<std::string, 3>{"", browser.token_hash, "100"},
+                  {"a\nb", browser.token_hash, "100"},
+                  {std::string(65, 'n'), browser.token_hash, "100"},
+                  {"n", "", "100"}, {"n", std::string(63, 'a'), "100"},
+                  {"n", std::string(64, 'A'), "100"}, {"n", browser.token_hash, ""},
+                  {"n", browser.token_hash, "-1"}}) {
+                EncryptedDatabase::Browser invalid{"", name, hash, date};
+                success &= Expect(!vault.addBrowser(invalid), "refuse an invalid browser");
+            }
+            success &= Expect(vault.addBrowser(browser) && browser.id.size() == 32,
+                              "approve a browser");
+
+            const fs::path backup = testRoot / "browsers.pqcbak";
+            success &= Expect(vault.exportBackup(backup.string(), "recovery key"),
+                              "export a vault with a browser");
+            EncryptedDatabase other((testRoot / "other.pqc").string(), password);
+            success &= Expect(other.initialize() &&
+                              other.importBackup(backup.string(), "recovery key") &&
+                              other.listEntries().size() == 1 && other.listBrowsers().empty(),
+                              "a backup holds no approvals");
+
+            const std::string newPassword = "another master password";
+            success &= Expect(vault.changeMasterPassword(password, newPassword),
+                              "change the master password of a vault with a browser");
+            EncryptedDatabase reopened(path.string(), newPassword);
+            success &= Expect(reopened.initialize() && reopened.listBrowsers().size() == 1 &&
+                              reopened.listBrowsers()[0].id == browser.id &&
+                              reopened.listBrowsers()[0].name == browser.name &&
+                              reopened.listBrowsers()[0].token_hash == browser.token_hash &&
+                              reopened.listEntries().size() == 1,
+                              "an approval lasts after a restart and is not an entry");
+            EncryptedDatabase::Browser second = browser;
+            success &= Expect(reopened.addBrowser(second), "approve a second browser");
+            AtomicFile::Testing::FailNextWriteBeforeReplace();
+            success &= Expect(!reopened.removeBrowser(browser.id) &&
+                              reopened.listBrowsers().size() == 2,
+                              "a revocation that cannot be saved is reported");
+            success &= Expect(reopened.removeBrowser(browser.id) &&
+                              !reopened.removeBrowser(browser.id) &&
+                              !reopened.removeBrowser(entry.id) &&
+                              reopened.importBackup(backup.string(), "recovery key") &&
+                              reopened.listBrowsers().size() == 1 &&
+                              reopened.listBrowsers()[0].id == second.id,
+                              "a restore keeps approvals and does not undo a revocation");
+            EncryptedDatabase again(path.string(), newPassword);
+            success &= Expect(again.initialize() && again.listBrowsers().size() == 1,
+                              "a revocation lasts after a restart");
+            again.lock();
+            success &= Expect(again.listBrowsers().empty() && !again.addBrowser(second) &&
+                              !again.removeBrowser(second.id), "no approvals while locked");
+        }
+
+        // PQCDB004 differs only by the approved browsers.
+        {
+            const std::string id(32, 'b');
+            SimpleJSON record;
+            for (const char* field : {"title", "username", "email", "origins",
+                                      "unconfirmed_address", "notes", "password",
+                                      "encrypted_password", "salt", "created_at", "last_used"}) {
+                record[field] = std::string("value-") + field;
+            }
+            record["origins"] = "https://example.test";
+            SimpleJSON root = OlderRoot("4.0");
+            root["entry_" + id] = record.toEscapedString();
+            const fs::path path = testRoot / "previous.pqc";
+            success &= Expect(LegacyFixture::WriteContainer(
+                                  path, "PQCDB004", 4, password,
+                                  LegacyFixture::Bytes("PQCDBJSON4\n" + root.toEscapedString()),
+                                  131072), "create PQCDB004");
+            const auto previousBytes = ReadAll(path);
+            EncryptedDatabase wrong(path.string(), "wrong password");
+            success &= Expect(!wrong.initialize() && ReadAll(path) == previousBytes,
+                              "wrong password does not migrate PQCDB004");
+            {
+                AtomicFile::Testing::FailNextWriteBeforeReplace();
+                EncryptedDatabase interrupted(path.string(), password);
+                success &= Expect(interrupted.initialize() && ReadAll(path) == previousBytes &&
+                                  interrupted.listEntries().size() == 1,
+                                  "interrupted migration keeps PQCDB004 usable");
+            }
+            EncryptedDatabase migrated(path.string(), password);
+            success &= Expect(migrated.initialize() && HasMagic(path, "PQCDB005") &&
+                              !fs::exists(path.string() + ".recovery"), "migrate PQCDB004");
+            const auto migratedBytes = ReadAll(path);
+            EncryptedDatabase reader(path.string(), password);
+            EncryptedDatabase::Entry entry;
+            success &= Expect(reader.initialize() && ReadAll(path) == migratedBytes &&
+                              reader.getEntry(id, entry) && entry.title == "value-title" &&
+                              entry.username == "value-username" &&
+                              entry.email == "value-email" && entry.notes == "value-notes" &&
+                              entry.password == "value-password" &&
+                              entry.encrypted_password == "value-encrypted_password" &&
+                              entry.salt == "value-salt" &&
+                              entry.unconfirmed_address == "value-unconfirmed_address" &&
+                              entry.created_at == "value-created_at" &&
+                              entry.last_used == "value-last_used" &&
+                              entry.origins == std::vector<std::string>{"https://example.test"},
+                              "keep every field and the identifier from PQCDB004");
+
+            SimpleJSON browser;
+            browser["name"] = "n";
+            browser["token_hash"] = std::string(64, 'a');
+            browser["created_at"] = "1";
+            root["browser_" + id] = browser.toEscapedString();
+            success &= Expect(LegacyFixture::WriteContainer(
+                                  path, "PQCDB004", 4, password,
+                                  LegacyFixture::Bytes("PQCDBJSON4\n" + root.toEscapedString()),
+                                  131072), "create PQCDB004 with a browser");
+            EncryptedDatabase mixed(path.string(), password);
+            success &= Expect(!mixed.initialize(), "PQCDB004 cannot hold approvals");
+
+            const auto opens = [&](const SimpleJSON& content) {
+                EncryptedDatabase vault(path.string(), password);
+                return LegacyFixture::WriteContainer(
+                           path, "PQCDB005", 5, password,
+                           LegacyFixture::Bytes("PQCDBJSON5\n" + content.toEscapedString()),
+                           131072) && vault.initialize();
+            };
+            SimpleJSON content = OlderRoot("5.0");
+            for (int i = 0; i < 16; ++i) {
+                content["browser_" + std::string(31, 'c') + "0123456789abcdef"[i]] =
+                    browser.toEscapedString();
+            }
+            success &= Expect(opens(content), "accept 16 browsers");
+            EncryptedDatabase full(path.string(), password);
+            EncryptedDatabase::Browser extra{"", "n", std::string(64, 'a'), "1"};
+            success &= Expect(full.initialize() && !full.addBrowser(extra),
+                              "refuse one more browser");
+            content["browser_" + id] = browser.toEscapedString();
+            success &= Expect(!opens(content), "refuse content with 17 browsers");
+            content = OlderRoot("5.0");
+            content["browser_x"] = browser.toEscapedString();
+            success &= Expect(!opens(content), "refuse a browser with an invalid identifier");
+            content.data.erase("browser_x");
+            browser["token_hash"] = "";
+            content["browser_" + id] = browser.toEscapedString();
+            success &= Expect(!opens(content), "refuse a browser without a token hash");
+            browser["token_hash"] = std::string(64, 'a');
+            browser["extra"] = "x";
+            content["browser_" + id] = browser.toEscapedString();
+            success &= Expect(!opens(content), "refuse a browser with an unknown field");
+        }
+
         // SHA-256("secret" + "salt"), computed independently
         {
             auto verifier = LegacyFixture::OlderRecord("verifier", "a.test");
@@ -484,9 +644,9 @@ int main() {
                                   "PQCWALLET_DB_v1.0\n" + root.toJsonString())),
                               "create legacy plaintext database fixture");
             EncryptedDatabase reader(path.string(), password);
-            success &= Expect(reader.initialize() && HasMagic(path, "PQCDB004") &&
+            success &= Expect(reader.initialize() && HasMagic(path, "PQCDB005") &&
                               reader.listEntries().size() == 1,
-                              "rewrite plaintext database as PQCDB004");
+                              "rewrite plaintext database as PQCDB005");
             const std::string id = finds(reader, "verifier").id;
             success &= Expect(reader.verifyPassword(id, "secret") &&
                               !reader.verifyPassword(id, "Secret"),
@@ -518,7 +678,7 @@ int main() {
                           "keep the encrypted original of a damaged database");
 
         // Authenticated but malformed content is refused and left unchanged.
-        SimpleJSON root = OlderRoot("4.0");
+        SimpleJSON root = OlderRoot("5.0");
         const std::string validRoot = root.toEscapedString();
         root["entry_" + std::string(32, 'a')] = "{}";
         const std::string badEntry = root.toEscapedString();
@@ -526,14 +686,14 @@ int main() {
         root["user_old"] = "{}";
         const std::string badKey = root.toEscapedString();
         for (const std::string& text :
-             {"PQCDBJSON4\n" + badEntry, "PQCDBJSON4\n" + badKey, "PQCDBJSON3\n" + validRoot,
-              validRoot, "PQCDBJSON4\n" + validRoot + " ",
-              "PQCDBJSON4\n" + OlderRoot("3.0").toEscapedString(), std::string("PQCDBJSON4\n"),
-              "PQCDBJSON5\n" + validRoot}) {
+             {"PQCDBJSON5\n" + badEntry, "PQCDBJSON5\n" + badKey, "PQCDBJSON3\n" + validRoot,
+              validRoot, "PQCDBJSON5\n" + validRoot + " ",
+              "PQCDBJSON5\n" + OlderRoot("3.0").toEscapedString(), std::string("PQCDBJSON5\n"),
+              "PQCDBJSON4\n" + validRoot}) {
             const fs::path path = testRoot / "malformed.pqc";
-            success &= Expect(LegacyFixture::WriteContainer(path, "PQCDB004", 4, password,
+            success &= Expect(LegacyFixture::WriteContainer(path, "PQCDB005", 5, password,
                                                             LegacyFixture::Bytes(text), 131072),
-                              "create malformed PQCDB004");
+                              "create malformed PQCDB005");
             const auto bytes = ReadAll(path);
             EncryptedDatabase reader(path.string(), password);
             success &= Expect(!reader.initialize() && ReadAll(path) == bytes,

@@ -1,8 +1,9 @@
 # Protocolul dintre browser și PQCWallet (versiunea 1)
 
-Redactat la 1 ianuarie 2027. Serverul local din PQCWallet și
-[bridge-ul](../browser_bridge/README.md) sunt implementate; extensia nu există încă. Riscurile sunt în
-[BROWSER_THREAT_MODEL.md](BROWSER_THREAT_MODEL.md).
+Redactat la 1 ianuarie 2027. Serverul local din PQCWallet,
+[bridge-ul](../browser_bridge/README.md) și
+[extensia](../browser_extension/README.md) sunt implementate.
+Riscurile sunt în [BROWSER_THREAT_MODEL.md](BROWSER_THREAT_MODEL.md).
 
 Serverul este oprit implicit. Se pornește din Settings, „Allow browsers on this computer
 to connect”, și există numai pe Linux.
@@ -27,6 +28,8 @@ Bridge-ul verifică lungimea și transmite conținutul fără să îl interprete
   `SO_PEERCRED`, că serverul aparține aceluiași utilizator.
 - Dacă legătura cade după trimiterea cererii, răspunsul este `connection_lost`: rezultatul
   nu este cunoscut, iar cererea nu este repetată.
+- Bridge-ul se închide când browserul închide stdin, chiar dacă așteaptă un răspuns;
+  PQCWallet retrage atunci întrebarea deschisă.
 - Erorile create de bridge nu conțin `id`. Răspunsurile vin în ordinea cererilor.
 
 ## Cerere și răspuns
@@ -45,7 +48,7 @@ la o cerere din care `id` nu poate fi citit nu conține `id`.
 | `status` | fără jeton | `locked` (boolean) |
 | `associate` | `browser`, `code` | `token`, după aprobarea în aplicație |
 | `find-logins` | `token`, `origin` | `logins`: maximum 50 de conturi, fără parole; `truncated` dacă mai există altele |
-| `get-password` | `token`, `origin`, `entry` | `username`, `password` |
+| `get-password` | `token`, `origin`, `entry` | `username`, `password`; poate cere aprobare în aplicație |
 | `save-login` | `token`, `origin`, `username`, `password`, `title` (poate fi gol) | `entry`; nu înlocuiește un cont existent |
 | `update-login` | `token`, `origin`, `entry`, `password` | confirmare; cere aprobare în aplicație |
 | `generate-password` | `token`, `length` (8–128), `symbols` (boolean) | `password` |
@@ -54,7 +57,9 @@ la o cerere din care `id` nu poate fi citit nu conține `id`.
 Erori: `bad_request`, `unsupported_version`, `locked`, `not_running`,
 `not_associated`, `denied`, `not_found`, `no_password`, `already_exists`,
 `origin_mismatch`, `rate_limited`, `timeout`, `internal`,
-`connection_lost`. `not_running` și `connection_lost` sunt trimise numai de bridge; `no_password` înseamnă o intrare veche, fără parolă recuperabilă. Mesajele nu conțin detalii despre seif.
+`connection_lost`. `not_running` și `connection_lost` sunt trimise numai de bridge;
+`no_password` înseamnă o intrare veche, fără parolă recuperabilă. Mesajele nu conțin
+detalii despre seif.
 
 Limite: adresă 300 de octeți, utilizator și titlu 1024, parolă 4096, numele browserului 64.
 Caracterele de control sunt refuzate.
@@ -67,9 +72,19 @@ Caracterele de control sunt refuzate.
 4. PQCWallet generează jetonul, îi păstrează numai hash-ul SHA-256 și îl trimite o
    singură dată.
 
-**Starea actuală:** hash-urile sunt păstrate numai în memorie. Aprobarea rămâne valabilă
-după blocare, dar se pierde la logout, la schimbarea contului, la oprirea serverului și la
-repornirea aplicației. Păstrarea în seif face parte din pasul 5 și cere un format nou.
+Hash-ul este păstrat în seif ([DATABASE_CONTENT_V5.md](DATABASE_CONTENT_V5.md)), deci
+aprobarea este valabilă după repornire și numai pentru acel cont. Dacă nu poate fi salvat,
+browserul primește `internal`, fără jeton. Sunt permise maximum 16 browsere; apoi cererea
+primește `denied` până la o revocare.
+
+**Revocare:** Settings, „Approved browsers”, „Revoke”. Are efect imediat: cererile
+următoare și întrebarea deja afișată primesc `not_associated`. Extensia
+propune atunci o asociere nouă. Ea păstrează jetonul vechi până la aceasta, pentru că
+aceeași eroare apare și când este deschis seiful altui cont.
+
+**Confirmarea parolelor:** cu „Ask me before every password sent to a browser” (oprită
+implicit), fiecare `get-password` așteaptă aprobarea în aplicație, cel mult 60 de secunde.
+Răspunsul poate fi `denied` sau `timeout`. Se aplică limita de 5 întrebări pe minut.
 
 Numele browserului este informativ, nu o dovadă. Este permisă o singură cerere de
 asociere la un moment dat.
@@ -101,8 +116,6 @@ Cu „Enable security logging” activ, `browser_access.log`, din directorul apl
 păstrează ora, browserul, site-ul, comanda și rezultatul. Nu conține utilizatori, titluri,
 parole sau jetoane. Fișierul are permisiuni 0600 și maximum 256 KiB, plus o copie mai
 veche. **Nu este criptat**, deci arată pe ce site-uri ai cerut conturi.
-- Bridge-ul se închide când browserul închide stdin, chiar dacă așteaptă un răspuns;
-  PQCWallet retrage atunci întrebarea deschisă.
 
 ## Compatibilitate verificată
 
@@ -120,6 +133,10 @@ static, un socket Unix, profiluri temporare și fără date reale:
 Lanțul real (extensie de test, `pqcwallet-bridge`, PQCWallet cu date sintetice) a fost
 verificat la 1 ianuarie 2027 în Chrome și Brave `.deb`: stare, aprobare, conturi, parolă,
 blocare, aplicație închisă și refuzul unei extensii cu alt identificator.
+
+Extensia a fost verificată la 1 ianuarie 2027 în Chrome 159 și Brave `.deb`, cu lanțul real.
+În Firefox 161 au fost verificate încărcarea, popup-ul și completarea, cu legătura
+simulată.
 
 **Chromium și Brave snap:** accesul la `$XDG_RUNTIME_DIR/pqcwallet` este refuzat. A
 funcționat cu bridge-ul și socketul în `~/snap/<nume>/common/`. Un bridge Python nu

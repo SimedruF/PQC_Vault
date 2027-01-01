@@ -70,6 +70,8 @@ private:
     int tempBackupRetentionDays;
     bool tempEnableLogging;
     bool tempEnableBrowser = false;
+    bool tempConfirmBrowserPasswords = false;
+    std::string browserRevokeError;
     int tempAutoLockMinutes = AutoLock::DEFAULT_MINUTES;
     int tempThemeIndex;
     
@@ -109,6 +111,7 @@ private:
     void DrawSidebar();
     void DrawMainContent();
     void DrawSettings();
+    void DrawApprovedBrowsers();
     void DrawFontSettings();
     void ShowChangePasswordDialog();
     void LoadSettingsToUI();

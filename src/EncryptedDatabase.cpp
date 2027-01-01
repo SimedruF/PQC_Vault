@@ -37,6 +37,8 @@ constexpr ContainerFormat DATABASE_V3 = {
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '3'}, 3, KdfParams::SCRYPT_CURRENT};
 constexpr ContainerFormat DATABASE_V4 = {
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '4'}, 4, KdfParams::SCRYPT_CURRENT};
+constexpr ContainerFormat DATABASE_V5 = {
+    {'P', 'Q', 'C', 'D', 'B', '0', '0', '5'}, 5, KdfParams::SCRYPT_CURRENT};
 constexpr ContainerFormat BACKUP_V1 = {
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '1'}, 1, KdfParams::SCRYPT_LEGACY};
 constexpr ContainerFormat BACKUP_V2 = {
@@ -45,15 +47,19 @@ constexpr ContainerFormat BACKUP_V3 = {
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '3'}, 3, KdfParams::SCRYPT_CURRENT};
 // Content prefixes. Every container version holds only its own content version, except
 // that PQCDB003 and PQCBKP02 may also hold the original unescaped text, which starts
-// directly with '{'.
+// directly with '{'. PQCBKP03 holds content 4.0, which has no approved browsers.
+constexpr char CONTENT_V5_PREFIX[] = "PQCDBJSON5\n";
 constexpr char CONTENT_V4_PREFIX[] = "PQCDBJSON4\n";
 constexpr char CONTENT_V3_PREFIX[] = "PQCDBJSON3\n";
 constexpr char BACKUP_V3_PREFIX[] = "PQCBKJSON3\n";
 constexpr char BACKUP_V2_PREFIX[] = "PQCBKJSON2\n";
-constexpr char CONTENT_VERSION[] = "4.0";
+constexpr char CONTENT_VERSION[] = "5.0";
+constexpr char CONTENT_V4_VERSION[] = "4.0";
 constexpr char CONTENT_ALGORITHM[] = "scrypt/AES-256-GCM";
 constexpr char ENTRY_KEY_PREFIX[] = "entry_";
-constexpr size_t ENTRY_ID_BYTES = 16;
+constexpr char BROWSER_KEY_PREFIX[] = "browser_";
+constexpr size_t MAX_BROWSER_NAME = 64;
+constexpr size_t RECORD_ID_BYTES = 16;
 constexpr size_t MAX_ORIGINS = 50;
 constexpr char LEGACY_DATABASE_HEADER[] = "PQCWALLET_DB_v1.0\n";
 constexpr size_t SALT_SIZE = KdfParams::SALT_SIZE;
@@ -308,7 +314,7 @@ bool DecryptAuthenticatedPayload(const ContainerFormat& format,
 bool EncryptDatabasePayload(const std::string& password,
                             const std::string& plaintext,
                             std::vector<uint8_t>& output) {
-    return EncryptAuthenticatedPayload(DATABASE_V4, password, plaintext, output);
+    return EncryptAuthenticatedPayload(DATABASE_V5, password, plaintext, output);
 }
 
 bool DecryptDatabasePayload(const std::string& password,
@@ -317,7 +323,8 @@ bool DecryptDatabasePayload(const std::string& password,
     return FormatValidation::ValidateDatabaseFile(input.data(), input.size()) &&
            DecryptAuthenticatedPayload(HasMagic(input, DATABASE_V2)   ? DATABASE_V2
                                        : HasMagic(input, DATABASE_V3) ? DATABASE_V3
-                                                                      : DATABASE_V4,
+                                       : HasMagic(input, DATABASE_V4) ? DATABASE_V4
+                                                                      : DATABASE_V5,
                                        password, input, plaintext);
 }
 
@@ -376,9 +383,13 @@ bool IsHeaderKey(const std::string& key) {
     return key == "version" || key == "created_at" || key == "algorithm";
 }
 
-bool IsEntryId(const std::string& id) {
-    return id.size() == ENTRY_ID_BYTES * 2 &&
-           id.find_first_not_of("0123456789abcdef") == std::string::npos;
+bool IsHex(const std::string& text, size_t bytes) {
+    return text.size() == bytes * 2 &&
+           text.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+bool IsRecordId(const std::string& id) {
+    return IsHex(id, RECORD_ID_BYTES);
 }
 
 std::string EntryKey(const std::string& id) {
@@ -396,8 +407,8 @@ std::string ToHex(const uint8_t* data, size_t size) {
     return text;
 }
 
-bool GenerateEntryId(std::string& id) {
-    std::array<uint8_t, ENTRY_ID_BYTES> bytes{};
+bool GenerateRecordId(std::string& id) {
+    std::array<uint8_t, RECORD_ID_BYTES> bytes{};
     if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) {
         return false;
     }
@@ -448,7 +459,7 @@ bool DecodeEntry(const std::string& id, const std::string& text,
         "title", "username", "email", "origins", "unconfirmed_address", "notes",
         "password", "encrypted_password", "salt", "created_at", "last_used"};
     SimpleJSON json;
-    const bool valid = IsEntryId(id) && json.parseEscaped(text) &&
+    const bool valid = IsRecordId(id) && json.parseEscaped(text) &&
         json.data.size() == std::size(fields) &&
         std::all_of(std::begin(fields), std::end(fields),
                     [&json](const char* field) { return json.isMember(field); });
@@ -471,31 +482,88 @@ bool DecodeEntry(const std::string& id, const std::string& text,
     return valid;
 }
 
+bool IsValidBrowser(const EncryptedDatabase::Browser& browser) {
+    return IsRecordId(browser.id) && !browser.name.empty() &&
+           browser.name.size() <= MAX_BROWSER_NAME &&
+           EncryptedDatabase::isStorableField(browser.name) &&
+           IsHex(browser.token_hash, 32) && !browser.created_at.empty() &&
+           browser.created_at.size() <= 20 &&
+           browser.created_at.find_first_not_of("0123456789") == std::string::npos;
+}
+
+std::string EncodeBrowser(const EncryptedDatabase::Browser& browser) {
+    SimpleJSON json;
+    json["name"] = browser.name;
+    json["token_hash"] = browser.token_hash;
+    json["created_at"] = browser.created_at;
+    return json.toEscapedString();
+}
+
+bool DecodeBrowser(const std::string& id, const std::string& text,
+                   EncryptedDatabase::Browser& browser) {
+    SimpleJSON json;
+    if (!json.parseEscaped(text) || json.data.size() != 3) {
+        return false;
+    }
+    // A missing field reads as empty, which is not valid.
+    browser = {id, json["name"], json["token_hash"], json["created_at"]};
+    return IsValidBrowser(browser);
+}
+
 std::string EncodeDatabase(const SimpleJSON& json) {
     std::string members = json.toEscapedString();
-    std::string payload = CONTENT_V4_PREFIX + members;
+    std::string payload = CONTENT_V5_PREFIX + members;
     SecureMemory::Cleanse(members);
     return payload;
 }
 
-// Strict reader for content version 4.0. Addresses are not normalized again: a later
-// change of the address rules must not lock the user out of the database.
-bool DecodeDatabase(const std::string& payload, SimpleJSON& json) {
-    if (!HasPrefix(payload, CONTENT_V4_PREFIX)) {
+// Content 4.0 for backups: everything except the approved browsers.
+std::string EncodeBackupContent(const SimpleJSON& json) {
+    SimpleJSON content;
+    for (const auto& [key, value] : json.data) {
+        if (!HasPrefix(key, BROWSER_KEY_PREFIX)) {
+            content.data[key] = value;
+        }
+    }
+    content["version"] = CONTENT_V4_VERSION;
+    std::string members = content.toEscapedString();
+    std::string payload = CONTENT_V4_PREFIX + members;
+    SecureMemory::Cleanse(members);
+    CleanseJson(content);
+    return payload;
+}
+
+// Strict reader for content versions 4.0 and 5.0, which differ only by the approved
+// browsers. Addresses are not normalized again: a later change of the address rules
+// must not lock the user out of the database.
+bool DecodeDatabase(const std::string& payload, bool older, SimpleJSON& json) {
+    const char* prefix = older ? CONTENT_V4_PREFIX : CONTENT_V5_PREFIX;
+    if (!HasPrefix(payload, prefix)) {
         return false;
     }
-    std::string members = payload.substr(sizeof(CONTENT_V4_PREFIX) - 1);
-    bool valid = json.parseEscaped(members) && json["version"] == CONTENT_VERSION &&
+    std::string members = payload.substr(std::char_traits<char>::length(prefix));
+    bool valid = json.parseEscaped(members) &&
+                 json["version"] == (older ? CONTENT_V4_VERSION : CONTENT_VERSION) &&
                  json["algorithm"] == CONTENT_ALGORITHM && !json["created_at"].empty();
     SecureMemory::Cleanse(members);
+    size_t browsers = 0;
     for (const auto& [key, value] : json.data) {
-        if (valid && !IsHeaderKey(key)) {
+        if (!valid || IsHeaderKey(key)) {
+            continue;
+        }
+        if (!older && HasPrefix(key, BROWSER_KEY_PREFIX)) {
+            EncryptedDatabase::Browser browser;
+            valid = ++browsers <= EncryptedDatabase::MAX_BROWSERS &&
+                    DecodeBrowser(key.substr(sizeof(BROWSER_KEY_PREFIX) - 1), value, browser);
+        } else {
             EncryptedDatabase::Entry entry;
             valid = HasPrefix(key, ENTRY_KEY_PREFIX) &&
                     DecodeEntry(key.substr(sizeof(ENTRY_KEY_PREFIX) - 1), value, entry);
         }
     }
-    if (!valid) {
+    if (valid) {
+        json["version"] = CONTENT_VERSION;
+    } else {
         CleanseJson(json);
     }
     return valid;
@@ -504,7 +572,7 @@ bool DecodeDatabase(const std::string& payload, SimpleJSON& json) {
 // Converts a record of content version 1.0 to 3.0, which was keyed by username.
 bool ConvertOlderRecord(const std::string& username, const SimpleJSON& record,
                         EncryptedDatabase::Entry& entry) {
-    if (!GenerateEntryId(entry.id)) {
+    if (!GenerateRecordId(entry.id)) {
         return false;
     }
     entry.username = username;
@@ -531,7 +599,7 @@ bool ConvertOlderRecord(const std::string& username, const SimpleJSON& record,
     return true;
 }
 
-// Reads content versions 1.0 to 3.0 and converts them to 4.0 in memory. lossless is
+// Reads content versions 1.0 to 3.0 and converts them in memory. lossless is
 // false when the older text holds anything that the result does not represent, for
 // example because an unescaped character has damaged it.
 bool DecodeOlderDatabase(const std::string& payload, SimpleJSON& json, bool& lossless) {
@@ -668,7 +736,7 @@ bool EncryptedDatabase::isStorableText(const std::string& value) {
 
 // Validates, normalizes and persists one entry, restoring the memory on failure.
 bool EncryptedDatabase::storeEntry(const Entry& entry) {
-    if (!is_loaded_ || !IsEntryId(entry.id) || entry.title.empty() ||
+    if (!is_loaded_ || !IsRecordId(entry.id) || entry.title.empty() ||
         entry.username.empty() || entry.origins.size() > MAX_ORIGINS ||
         !isStorableField(entry.title) || !isStorableField(entry.username) ||
         !isStorableField(entry.email) || !isStorableField(entry.unconfirmed_address) ||
@@ -690,19 +758,28 @@ bool EncryptedDatabase::storeEntry(const Entry& entry) {
         }
     }
 
-    const std::string key = EntryKey(entry.id);
+    std::string value = EncodeEntry(normalized);
+    SecureMemory::ScopedCleanse guard(value);
+    return saveRecord(EntryKey(entry.id), &value);
+}
+
+bool EncryptedDatabase::saveRecord(const std::string& key, const std::string* value) {
     const bool previousModifiedState = is_modified_;
     auto previous = database_json_.data.extract(key);
-    database_json_.data[key] = EncodeEntry(normalized);
+    if (value != nullptr) {
+        database_json_.data[key] = *value;
+    }
     is_modified_ = true;
     if (!saveDatabase()) {
-        SecureMemory::Cleanse(database_json_.data[key]);
-        database_json_.data.erase(key);
+        if (value != nullptr) {
+            SecureMemory::Cleanse(database_json_.data[key]);
+            database_json_.data.erase(key);
+        }
         if (!previous.empty()) {
             database_json_.data.insert(std::move(previous));
         }
         is_modified_ = previousModifiedState;
-        std::cerr << "[X] Failed to save the entry" << std::endl;
+        std::cerr << "[X] Failed to save the change" << std::endl;
         return false;
     }
     if (!previous.empty()) {
@@ -713,7 +790,7 @@ bool EncryptedDatabase::storeEntry(const Entry& entry) {
 
 bool EncryptedDatabase::addEntry(Entry& entry) {
     Entry added = entry;
-    if (!GenerateEntryId(added.id) || database_json_.isMember(EntryKey(added.id)) ||
+    if (!GenerateRecordId(added.id) || database_json_.isMember(EntryKey(added.id)) ||
         !storeEntry(added)) {
         return false;
     }
@@ -732,20 +809,45 @@ bool EncryptedDatabase::updateEntry(const Entry& entry) {
 }
 
 bool EncryptedDatabase::deleteEntry(const std::string& id) {
-    if (!is_loaded_ || !database_json_.isMember(EntryKey(id))) {
+    return is_loaded_ && database_json_.isMember(EntryKey(id)) &&
+           saveRecord(EntryKey(id), nullptr);
+}
+
+std::vector<EncryptedDatabase::Browser> EncryptedDatabase::listBrowsers() const {
+    std::vector<Browser> browsers;
+    for (auto record = database_json_.data.lower_bound(BROWSER_KEY_PREFIX);
+         is_loaded_ && record != database_json_.data.end() &&
+         HasPrefix(record->first, BROWSER_KEY_PREFIX); ++record) {
+        Browser browser;
+        if (DecodeBrowser(record->first.substr(sizeof(BROWSER_KEY_PREFIX) - 1),
+                          record->second, browser)) {
+            browsers.push_back(std::move(browser));
+        }
+    }
+    std::sort(browsers.begin(), browsers.end(), [](const auto& left, const auto& right) {
+        return std::tie(left.created_at, left.name, left.id) <
+               std::tie(right.created_at, right.name, right.id);
+    });
+    return browsers;
+}
+
+bool EncryptedDatabase::addBrowser(Browser& browser) {
+    Browser added = browser;
+    if (!is_loaded_ || listBrowsers().size() >= MAX_BROWSERS || !GenerateRecordId(added.id) ||
+        database_json_.isMember(BROWSER_KEY_PREFIX + added.id) || !IsValidBrowser(added)) {
         return false;
     }
-    const bool previousModifiedState = is_modified_;
-    auto removed = database_json_.data.extract(EntryKey(id));
-    is_modified_ = true;
-    if (!saveDatabase()) {
-        database_json_.data.insert(std::move(removed));
-        is_modified_ = previousModifiedState;
-        std::cerr << "[X] Failed to save database after deleting an entry" << std::endl;
+    const std::string value = EncodeBrowser(added);
+    if (!saveRecord(BROWSER_KEY_PREFIX + added.id, &value)) {
         return false;
     }
-    SecureMemory::Cleanse(removed.mapped());
+    browser.id = added.id;
     return true;
+}
+
+bool EncryptedDatabase::removeBrowser(const std::string& id) {
+    return is_loaded_ && database_json_.isMember(BROWSER_KEY_PREFIX + id) &&
+           saveRecord(BROWSER_KEY_PREFIX + id, nullptr);
 }
 
 std::vector<EncryptedDatabase::EntrySummary> EncryptedDatabase::listEntries() const {
@@ -829,9 +931,10 @@ bool EncryptedDatabase::loadDatabase() {
     file.close();
 
     std::string jsonData;
-    const bool current = HasMagic(fileContent, DATABASE_V4);
+    const bool current = HasMagic(fileContent, DATABASE_V5);
+    const bool previous = HasMagic(fileContent, DATABASE_V4);
     needs_migration_ = false;
-    if (current || HasMagic(fileContent, DATABASE_V3) || HasMagic(fileContent, DATABASE_V2)) {
+    if (current || previous || HasMagic(fileContent, DATABASE_V3) || HasMagic(fileContent, DATABASE_V2)) {
         if (!DecryptDatabasePayload(master_password_.get(), fileContent, jsonData)) {
             std::cerr << "[X] Database authentication failed: wrong password or modified data"
                       << std::endl;
@@ -850,12 +953,13 @@ bool EncryptedDatabase::loadDatabase() {
         jsonData.assign(reinterpret_cast<const char*>(fileContent.data() + legacyHeaderSize),
                         fileContent.size() - legacyHeaderSize);
         is_modified_ = true;
-        std::cout << "[MIGRATE] Loaded legacy plaintext database; converting to PQCDB004"
+        std::cout << "[MIGRATE] Loaded legacy plaintext database; converting to PQCDB005"
                   << std::endl;
     }
 
     bool lossless = true;
-    const bool decoded = current ? DecodeDatabase(jsonData, database_json_)
+    const bool decoded = current || previous
+                                 ? DecodeDatabase(jsonData, previous, database_json_)
                                  : DecodeOlderDatabase(jsonData, database_json_, lossless);
     SecureMemory::Cleanse(jsonData);
     if (!decoded) {
@@ -906,7 +1010,7 @@ bool EncryptedDatabase::saveDatabase() {
 
     is_modified_ = false;
     needs_migration_ = false;
-    std::cout << "[OK] Database saved as PQCDB004 (scrypt + AES-256-GCM)" << std::endl;
+    std::cout << "[OK] Database saved as PQCDB005 (scrypt + AES-256-GCM)" << std::endl;
     return true;
 }
 
@@ -918,7 +1022,7 @@ bool EncryptedDatabase::migrateDatabase() {
         return false;
     }
     needs_migration_ = false;
-    std::cout << "[MIGRATE] Database re-encrypted as PQCDB004" << std::endl;
+    std::cout << "[MIGRATE] Database re-encrypted as PQCDB005" << std::endl;
     return true;
 }
 
@@ -986,7 +1090,7 @@ bool EncryptedDatabase::exportBackup(const std::string& backup_path, const std::
     envelope["backup_version"] = "3";
     envelope["created_at"] = std::to_string(
         std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
-    std::string databasePayload = EncodeDatabase(database_json_);
+    std::string databasePayload = EncodeBackupContent(database_json_);
     envelope["database_payload"] = databasePayload;
 
     std::string envelopeMembers = envelope.toEscapedString();
@@ -1065,13 +1169,20 @@ bool EncryptedDatabase::importBackup(const std::string& backup_path, const std::
     SimpleJSON importedDatabase;
     bool lossless = true;
     if (!envelopeValid ||
-        !(current ? DecodeDatabase(databasePayload, importedDatabase)
+        !(current ? DecodeDatabase(databasePayload, true, importedDatabase)
                   : DecodeOlderDatabase(databasePayload, importedDatabase, lossless)) ||
         !lossless) {
         SecureMemory::Cleanse(databasePayload);
         CleanseJson(importedDatabase);
         std::cerr << "[X] Authenticated backup contains an invalid database" << std::endl;
         return false;
+    }
+
+    // The browsers approved now stay approved.
+    for (const auto& [key, value] : database_json_.data) {
+        if (HasPrefix(key, BROWSER_KEY_PREFIX)) {
+            importedDatabase.data[key] = value;
+        }
     }
 
     // Re-encrypt under the current session master password and verify the exact

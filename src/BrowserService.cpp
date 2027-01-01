@@ -1,6 +1,7 @@
 #include "BrowserService.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 
 #include <openssl/crypto.h>
@@ -17,26 +18,59 @@ using BrowserProtocol::Request;
 
 namespace {
 
-bool HashToken(const std::string& token, std::array<std::uint8_t, 32>& digest) {
+using Bytes32 = std::array<unsigned char, 32>;
+
+std::string ToHex(const Bytes32& bytes) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string text;
+    text.reserve(bytes.size() * 2);
+    for (const unsigned char byte : bytes) {
+        text += digits[byte >> 4U];
+        text += digits[byte & 0x0fU];
+    }
+    return text;
+}
+
+bool HashToken(const std::string& token, std::string& hash) {
+    Bytes32 digest{};
     unsigned int size = 0;
-    return EVP_Digest(token.data(), token.size(), digest.data(), &size, EVP_sha256(),
-                      nullptr) == 1 && size == digest.size();
+    if (EVP_Digest(token.data(), token.size(), digest.data(), &size, EVP_sha256(),
+                   nullptr) != 1 || size != digest.size()) {
+        return false;
+    }
+    hash = ToHex(digest);
+    return true;
 }
 
 bool GenerateToken(std::string& token) {
-    std::array<unsigned char, 32> bytes{};
+    Bytes32 bytes{};
     if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) {
         return false;
     }
-    constexpr char digits[] = "0123456789abcdef";
-    token.clear();
-    token.reserve(bytes.size() * 2);
-    for (const unsigned char byte : bytes) {
-        token += digits[byte >> 4U];
-        token += digits[byte & 0x0fU];
-    }
+    token = ToHex(bytes);
     SecureMemory::Cleanse(bytes.data(), bytes.size());
     return true;
+}
+
+// The name of the approved browser that holds this token.
+std::optional<std::string> FindBrowser(const EncryptedDatabase& database,
+                                       const std::string& token) {
+    std::string hash;
+    std::optional<std::string> name;
+    if (HashToken(token, hash)) {
+        for (const auto& browser : database.listBrowsers()) {
+            if (browser.token_hash.size() == hash.size() &&
+                CRYPTO_memcmp(browser.token_hash.data(), hash.data(), hash.size()) == 0) {
+                name = browser.name;
+            }
+        }
+    }
+    return name;
+}
+
+std::string UnixTime() {
+    return std::to_string(
+        std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
 }
 
 // Loads the entry only if it belongs to this website, whatever the browser claims.
@@ -62,35 +96,6 @@ bool BrowserService::Limiter::Allow(double now) {
     }
     accepted_.push_back(now);
     return true;
-}
-
-void BrowserService::SetAccount(const std::string& account) {
-    if (account != account_) {
-        Forget();
-        account_ = account;
-    }
-}
-
-void BrowserService::Forget() {
-    for (auto& browser : browsers_) {
-        SecureMemory::Cleanse(browser.token_hash.data(), browser.token_hash.size());
-    }
-    browsers_.clear();
-    pending_.reset();
-}
-
-const BrowserService::Browser* BrowserService::FindBrowser(const std::string& token) const {
-    Digest digest{};
-    if (!HashToken(token, digest)) {
-        return nullptr;
-    }
-    const Browser* found = nullptr;
-    for (const auto& browser : browsers_) {
-        if (CRYPTO_memcmp(browser.token_hash.data(), digest.data(), digest.size()) == 0) {
-            found = &browser;
-        }
-    }
-    return found;
 }
 
 void BrowserService::Log(const Request& request, const std::string& browser,
@@ -120,22 +125,21 @@ std::optional<std::string> BrowserService::Handle(std::uint64_t connection,
     std::string username; // Of the entry that an update would change
     std::string reply;
     bool wait = false;
-    const Browser* browser = nullptr;
     if (locked) {
         error = Error::Locked;
     } else if (request.command == Command::Associate) {
         browserName = request.browser;
         if (pending_ || !approvals_.Allow(now)) {
             error = Error::RateLimited;
-        } else if (browsers_.size() >= MAX_BROWSERS) {
+        } else if (database->listBrowsers().size() >= EncryptedDatabase::MAX_BROWSERS) {
             error = Error::Denied;
         } else {
             wait = true;
         }
-    } else if ((browser = FindBrowser(request.token)) == nullptr) {
+    } else if (const auto name = FindBrowser(*database, request.token); !name) {
         error = Error::NotAssociated;
     } else {
-        browserName = browser->name;
+        browserName = *name;
         // The browser sends an exact origin. Anything else is not from our extension.
         std::string origin;
         if (!request.origin.empty() &&
@@ -143,9 +147,14 @@ std::optional<std::string> BrowserService::Handle(std::uint64_t connection,
             error = Error::BadRequest;
         } else if (request.command == Command::GetPassword && !passwords_.Allow(now)) {
             error = Error::RateLimited;
-        } else if (request.command == Command::UpdateLogin) {
+        } else if (request.command == Command::UpdateLogin ||
+                   (request.command == Command::GetPassword && confirm_passwords_)) {
             EncryptedDatabase::Entry entry;
             error = LoadEntry(*database, request, entry);
+            if (error == Error::None && request.command == Command::GetPassword &&
+                !entry.hasRecoverablePassword()) {
+                error = Error::NoPassword;
+            }
             if (error == Error::None && (pending_ || !approvals_.Allow(now))) {
                 error = Error::RateLimited;
             }
@@ -203,8 +212,7 @@ Error BrowserService::Execute(const Request& request, EncryptedDatabase& databas
             entry.username = request.username;
             entry.password = request.password;
             entry.origins = {request.origin};
-            entry.created_at = std::to_string(
-                std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
+            entry.created_at = UnixTime();
             entry.last_used = "Never";
             if (!database.addEntry(entry)) {
                 return Error::Internal;
@@ -249,16 +257,23 @@ Error BrowserService::Approve(const Pending& pending, EncryptedDatabase& databas
     if (request.command == Command::Associate) {
         std::string token;
         SecureMemory::ScopedCleanse guard(token);
-        Browser browser{request.browser, {}};
-        if (!GenerateToken(token) || !HashToken(token, browser.token_hash)) {
+        EncryptedDatabase::Browser browser;
+        browser.name = request.browser;
+        browser.created_at = UnixTime();
+        // The token is sent only if its hash was saved.
+        if (!GenerateToken(token) || !HashToken(token, browser.token_hash) ||
+            !database.addBrowser(browser)) {
             return Error::Internal;
         }
-        browsers_.push_back(browser);
         reply = BrowserProtocol::OkReply(request.id, {{"token", token}});
         return Error::None;
     }
 
-    // The entry may have been edited or deleted while the question was shown.
+    // While the question was shown, the browser may have been revoked and the entry may
+    // have been edited or deleted.
+    if (!FindBrowser(database, request.token)) {
+        return Error::NotAssociated;
+    }
     EncryptedDatabase::Entry entry;
     const Error error = LoadEntry(database, request, entry);
     if (error != Error::None) {
@@ -266,6 +281,9 @@ Error BrowserService::Approve(const Pending& pending, EncryptedDatabase& databas
     }
     if (entry.username != pending.username) {
         return Error::NotFound;
+    }
+    if (request.command == Command::GetPassword) {
+        return Execute(request, database, reply);
     }
     SecureMemory::Cleanse(entry.password);
     entry.password = request.password;

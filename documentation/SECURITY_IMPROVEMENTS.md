@@ -140,7 +140,7 @@ atomică. Nu este necesar un instrument separat.
 |---|---|---|
 | Cont utilizator | V6, `PQCUSR06` | scrypt + HKDF → AES-256-GCM; ML-KEM-768 + HKDF → AES-256-GCM |
 | Arhive | `PQCENC03` | scrypt → AES-256-GCM |
-| Bază de date | `PQCDB004` | scrypt → AES-256-GCM |
+| Bază de date | `PQCDB005` | scrypt → AES-256-GCM |
 | Backup | `PQCBKP03` | scrypt → AES-256-GCM |
 
 `PQCENC02` și `PQCDB002` sunt citite și rescrise automat în formatul nou după

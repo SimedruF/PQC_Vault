@@ -27,7 +27,7 @@ constexpr std::uint32_t SCRYPT_ID = 1;
 // 32 MiB: user V2-V5, PQCENC02, PQCDB002, PQCBKP01. Read-only compatibility.
 constexpr Scrypt SCRYPT_LEGACY{32768, 8, 1};
 
-// 128 MiB: user V6, PQCENC03, PQCDB003/004, PQCBKP02/03.
+// 128 MiB: user V6, PQCENC03, PQCDB003/004/005, PQCBKP02/03.
 constexpr Scrypt SCRYPT_CURRENT{131072, 8, 1};
 
 constexpr std::size_t SALT_SIZE = 32;

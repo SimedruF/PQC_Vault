@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "AtomicFile.h"
 #include "BrowserLog.h"
 #include "BrowserProtocol.h"
 #include "BrowserService.h"
@@ -206,7 +207,6 @@ void TestService(const std::filesystem::path& directory) {
 
     std::vector<BrowserService::LogRecord> records;
     BrowserService service([&records](const auto& record) { records.push_back(record); });
-    service.SetAccount("ana");
     double now = 1000.0;
     // Far enough apart to stay clear of every limit, unless a test wants to reach it.
     const auto ask = [&](const std::string& message) {
@@ -252,14 +252,14 @@ void TestService(const std::filesystem::path& directory) {
     Check(IsError(ask(associate), "rate_limited"), "only one question at a time");
     auto decided = service.Decide(false, &database, now - 30.0);
     Check(decided && decided->connection == 7 && IsError(decided->text, "denied") &&
-              service.BrowserCount() == 0, "a denied browser gets no token");
+              database.listBrowsers().empty(), "a denied browser gets no token");
     Check(!service.Decide(true, &database, now), "a question is answered once");
 
     Check(!ask(associate) && service.PendingApproval()->number != firstQuestion,
           "each question is distinct");
     Check(!service.Expire(&database, now + 59.0), "the question stays for a minute");
     decided = service.Decide(true, &database, now + 60.0);
-    Check(decided && IsError(decided->text, "timeout") && service.BrowserCount() == 0,
+    Check(decided && IsError(decided->text, "timeout") && database.listBrowsers().empty(),
           "a late approval is not accepted");
     ask(associate);
     decided = service.Expire(nullptr, now);
@@ -270,6 +270,11 @@ void TestService(const std::filesystem::path& directory) {
     Check(!service.Decide(true, &database, now), "a closed browser withdraws the question");
 
     ask(associate);
+    AtomicFile::Testing::FailNextWriteBeforeReplace();
+    decided = service.Decide(true, &database, now);
+    Check(decided && IsError(decided->text, "internal") && database.listBrowsers().empty() &&
+              !Contains(decided->text, "token"), "no token if the approval was not saved");
+    ask(associate);
     decided = service.Decide(true, &database, now);
     Check(decided && IsOk(decided->text), "an approved browser receives a token");
     const std::string secret = Value(decided->text, "token");
@@ -278,7 +283,7 @@ void TestService(const std::filesystem::path& directory) {
     Check(secret.size() == 64 && secret != WRONG_TOKEN, "the token has 256 bits");
     ask(associate);
     decided = service.Decide(true, &database, now);
-    Check(Value(decided->text, "token") != secret && service.BrowserCount() == 2,
+    Check(Value(decided->text, "token") != secret && database.listBrowsers().size() == 2,
           "another approval gives another token");
 
     // Reading
@@ -363,6 +368,74 @@ void TestService(const std::filesystem::path& directory) {
     Check(IsError(decided->text, "origin_mismatch"),
           "the website is checked again at approval");
 
+    // Confirmation of every password
+    service.SetConfirmPasswords(true);
+    const std::string otherSite = token + "," + Field("origin", "https://other.example.com");
+    const std::string confirmed =
+        Message("get-password", otherSite + "," + Field("entry", other.id));
+    Check(!ask(confirmed) && service.PendingApproval()->command == Command::GetPassword &&
+              service.PendingApproval()->username == "other-user" &&
+              service.PendingApproval()->origin == "https://other.example.com" &&
+              service.PendingApproval()->browser == "Test browser",
+          "a password waits for the user");
+    decided = service.Decide(false, &database, now);
+    Check(IsError(decided->text, "denied") && !Contains(decided->text, "synthetic-password"),
+          "a denied password is not sent");
+    ask(confirmed);
+    decided = service.Decide(true, &database, now);
+    Check(IsOk(decided->text) && Value(decided->text, "password") == "synthetic-password-1",
+          "an approved password is sent");
+    ask(confirmed);
+    decided = service.Expire(&database, now + 60.0);
+    Check(IsError(decided->text, "timeout"), "an unanswered password is not sent");
+    ask(confirmed);
+    EncryptedDatabase::Entry changed = other;
+    changed.username = "renamed";
+    database.updateEntry(changed);
+    decided = service.Decide(true, &database, now);
+    Check(IsError(decided->text, "not_found"), "the account is checked again at approval");
+    database.updateEntry(other);
+    Check(IsError(ask(Message("get-password", site + "," + Field("entry", other.id))),
+                  "origin_mismatch") &&
+              IsError(ask(Message("get-password",
+                                  token + "," + Field("origin", "https://old.example.com") +
+                                      "," + Field("entry", verifierOnly.id))), "no_password") &&
+              IsOk(ask(Message("find-logins", otherSite))) && !service.PendingApproval(),
+          "no question when there is nothing to send");
+
+    // Revocation
+    std::set<std::string> approvedBefore;
+    for (const auto& browser : database.listBrowsers()) approvedBefore.insert(browser.id);
+    ask(associate);
+    decided = service.Decide(true, &database, now);
+    const std::string revokedToken = Field("token", Value(decided->text, "token"));
+    const auto isRevoked = [&] {
+        bool refused = true;
+        for (const auto& command : commands(revokedToken)) {
+            refused = refused && IsError(ask(command), "not_associated");
+        }
+        return refused;
+    };
+    const auto revokeLast = [&] {
+        for (const auto& browser : database.listBrowsers()) {
+            if (approvedBefore.count(browser.id) == 0) return database.removeBrowser(browser.id);
+        }
+        return false;
+    };
+    ask(Message("get-password", revokedToken + "," +
+                                    Field("origin", "https://other.example.com") + "," +
+                                    Field("entry", other.id)));
+    Check(service.PendingApproval().has_value() && revokeLast(), "a browser is revoked");
+    decided = service.Decide(true, &database, now);
+    Check(IsError(decided->text, "not_associated") &&
+              !Contains(decided->text, "synthetic-password"),
+          "revoking also stops a question that is already shown");
+    Check(isRevoked() && !service.HasLockRequest(), "a revoked browser receives nothing");
+    service.SetConfirmPasswords(false);
+    Check(isRevoked(), "a revoked browser receives nothing without confirmation either");
+    service.TakeVaultChange();
+    Check(IsOk(ask(Message("find-logins", site))), "other browsers stay approved");
+
     // Generator
     const auto generate = [&](const std::string& options) {
         return Value(ask(Message("generate-password", token + "," + options)).value(),
@@ -422,11 +495,15 @@ void TestService(const std::filesystem::path& directory) {
         now += 61.0;
         return service.Handle(7, message, &reopened, now);
     };
-    service.SetAccount("ana");
-    Check(IsOk(askReopened(Message("find-logins", site))), "approval lasts after a lock");
-    service.SetAccount("maria");
-    Check(service.BrowserCount() == 0 &&
-              IsError(askReopened(Message("find-logins", site)), "not_associated"),
+    Check(IsOk(askReopened(Message("find-logins", site))), "approval lasts after a restart");
+    Check(IsError(askReopened(Message("find-logins",
+                                      revokedToken + "," + Field("origin", ORIGIN))),
+                  "not_associated"), "revocation lasts after a restart");
+    EncryptedDatabase second((directory / "second.pqc").string(), "Synthetic-Master");
+    now += 61.0;
+    Check(second.initialize() && second.listBrowsers().empty() &&
+              IsError(service.Handle(7, Message("find-logins", site), &second, now),
+                      "not_associated"),
           "another account does not inherit the approval");
 
     // Log

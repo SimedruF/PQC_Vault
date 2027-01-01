@@ -6,7 +6,7 @@ Implementat la 8 august 2026. Din 1 ianuarie 2027, exporturile noi folosesc
 `PQCBKP03`, cu scrypt N=131072. Backup-urile `PQCBKP01` și `PQCBKP02` rămân
 restaurabile; aplicația nu le rescrie. Pentru costul nou, exportă din nou baza de date.
 
-Formatul `PQCBKP03` este un container separat de `PQCDB004`. El permite exportul
+Formatul `PQCBKP03` este un container separat de `PQCDB005`. El permite exportul
 bazei de credențiale sub o cheie de backup independentă de parola master curentă.
 Nu este o copie în clar și nu reutilizează cheia fișierului live.
 
@@ -45,7 +45,8 @@ Payload-ul autentificat conține:
 - reprezentarea validată a bazei de credențiale.
 
 Payload-ul nou folosește codificarea cu escape și prefixul `PQCBKJSON3\n`, descrise în
-[DATABASE_CONTENT_V4.md](DATABASE_CONTENT_V4.md). Conține și parolele din seif, deci
+[DATABASE_CONTENT_V4.md](DATABASE_CONTENT_V4.md). Nu conține browserele aprobate; la
+restaurare rămân cele existente. Conține și parolele din seif, deci
 cheia de backup trebuie protejată la fel ca parola master.
 
 ## Export
@@ -65,7 +66,7 @@ Dacă exportul este întrerupt, un backup existent rămâne neschimbat.
 2. Magic bytes, versiunea, parametrii și lungimile sunt validate.
 3. AES-GCM autentifică integral backup-ul înaintea interpretării payload-ului.
 4. Envelope-ul și fiecare înregistrare a bazei sunt validate structural.
-5. Datele sunt recriptate cu parola master a sesiunii curente în format `PQCDB004`.
+5. Datele sunt recriptate cu parola master a sesiunii curente în format `PQCDB005`.
 6. Noul container este decriptat și comparat cu payload-ul importat.
 7. Baza live este înlocuită atomic.
 8. Starea din memorie este schimbată numai după succesul scrierii.

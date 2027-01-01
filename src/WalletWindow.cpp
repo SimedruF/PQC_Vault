@@ -5,7 +5,9 @@
 #include "BrowserServer.h"
 #include "SystemLockMonitor.h"
 #include "imgui.h"
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <iostream>
 #include <vector>
 #include <filesystem>
@@ -682,10 +684,12 @@ void WalletWindow::DrawSettings() {
         if (BrowserServer::IsSupported()) {
             ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Browser connection");
             ImGui::Checkbox("Allow browsers on this computer to connect", &tempEnableBrowser);
-            TextDisabledWrapped("For the PQC Wallet browser extension, which is still in "
-                                "development. Every browser needs your approval, again after "
-                                "a logout or a restart.");
+            TextDisabledWrapped("For the PQC Wallet browser extension. Every browser needs "
+                                "your approval once.");
+            ImGui::Checkbox("Ask me before every password sent to a browser",
+                            &tempConfirmBrowserPasswords);
             TextDisabledWrapped(browserStatus.c_str());
+            DrawApprovedBrowsers();
 
             ImGui::Spacing();
             ImGui::Separator();
@@ -734,7 +738,8 @@ void WalletWindow::DrawSettings() {
             settings.GetEnableNotifications() != tempEnableNotifications ||
             settings.GetEnableLogging() != tempEnableLogging ||
             settings.GetAutoLockMinutes() != tempAutoLockMinutes ||
-            settings.GetEnableBrowser() != tempEnableBrowser;
+            settings.GetEnableBrowser() != tempEnableBrowser ||
+            settings.GetConfirmBrowserPasswords() != tempConfirmBrowserPasswords;
         if (unsavedChanges) {
             ImGui::TextColored(
                 ImVec4(themeColors.warningText[0], themeColors.warningText[1],
@@ -766,6 +771,7 @@ void WalletWindow::DrawSettings() {
             settings.SetEnableLogging(tempEnableLogging);
             settings.SetAutoLockMinutes(tempAutoLockMinutes);
             settings.SetEnableBrowser(tempEnableBrowser);
+            settings.SetConfirmBrowserPasswords(tempConfirmBrowserPasswords);
             
             // Convert theme index to string
             const char* themeNames[] = { "Dark", "Light", "Auto" };
@@ -822,6 +828,57 @@ void WalletWindow::DrawSettings() {
     ImGui::End();
 }
 
+void WalletWindow::DrawApprovedBrowsers() {
+    if (!encryptedDatabase || !encryptedDatabase->isUnlocked()) {
+        return;
+    }
+    const auto browsers = encryptedDatabase->listBrowsers();
+    ImGui::Spacing();
+    if (browsers.empty()) {
+        TextDisabledWrapped("No approved browsers.");
+    } else {
+        ImGui::TextUnformatted("Approved browsers:");
+    }
+    const Settings& settings = Settings::Instance();
+    const float buttonWidth = Settings::ButtonWidth("Revoke", 90.0f);
+    std::string revoked;
+    if (!browsers.empty() &&
+        ImGui::BeginTable("##approvedBrowsers", 3, ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Date", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, buttonWidth);
+        for (const auto& browser : browsers) {
+            ImGui::PushID(browser.id.c_str());
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextWrapped("%s", browser.name.c_str());
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            char date[32] = "";
+            const std::time_t approved =
+                static_cast<std::time_t>(std::strtoll(browser.created_at.c_str(), nullptr, 10));
+            if (const std::tm* local = std::localtime(&approved)) {
+                std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M", local);
+            }
+            ImGui::TextUnformatted(date);
+            ImGui::TableNextColumn();
+            if (settings.Button("Revoke", Settings::ButtonVariant::Secondary, buttonWidth)) {
+                revoked = browser.id;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (!revoked.empty()) {
+        browserRevokeError = encryptedDatabase->removeBrowser(revoked)
+            ? "" : "The browser could not be revoked: the vault was not saved.";
+    }
+    if (!browserRevokeError.empty()) {
+        ImGui::TextWrapped("%s", browserRevokeError.c_str());
+    }
+}
+
 void WalletWindow::LoadSettingsToUI() {
     Settings& settings = Settings::Instance();
     
@@ -831,6 +888,8 @@ void WalletWindow::LoadSettingsToUI() {
     tempEnableLogging = settings.GetEnableLogging();
     tempAutoLockMinutes = settings.GetAutoLockMinutes();
     tempEnableBrowser = settings.GetEnableBrowser();
+    tempConfirmBrowserPasswords = settings.GetConfirmBrowserPasswords();
+    browserRevokeError.clear();
     
     // Convert theme string to index
     std::string theme = settings.GetTheme();

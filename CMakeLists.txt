@@ -522,6 +522,15 @@ if(BUILD_TESTING)
         add_test(NAME browser_bridge_install
                  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_bridge_install_test.sh
                          $<TARGET_FILE:pqcwallet-bridge>)
+
+        # The extension in a real browser, with a temporary profile and synthetic data.
+        find_program(NODE_EXECUTABLE node)
+        if(NODE_EXECUTABLE)
+            add_test(NAME browser_extension
+                     COMMAND ${NODE_EXECUTABLE}
+                             ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_extension_test.js)
+            set_tests_properties(browser_extension PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+        endif()
     endif()
 
     # Simulated desktop signals on a private bus, never on the user's own.

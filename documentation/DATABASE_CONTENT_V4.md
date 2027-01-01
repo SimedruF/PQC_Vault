@@ -1,12 +1,16 @@
 # Conținutul bazei de credențiale (versiunea 4.0)
 
+> Baza folosește acum [versiunea 5.0](DATABASE_CONTENT_V5.md), care adaugă browserele
+> aprobate. Descrierea intrărilor și a adreselor de aici rămâne valabilă, iar conținutul
+> 4.0 este în continuare cel din backup-uri.
+
 Implementat la 1 ianuarie 2027. Înlocuiește [versiunea 3.0](DATABASE_CONTENT_V3.md),
 în care cheia unei intrări era numele de utilizator. Aceeași adresă de e-mail nu
 putea fi folosită pe două site-uri.
 
 ## Container
 
-Baza folosește `PQCDB004` (versiunea 4), iar backup-ul `PQCBKP03` (versiunea 3).
+Baza folosea `PQCDB004` (versiunea 4), iar backup-ul `PQCBKP03` (versiunea 3).
 Structura, scrypt N=131072, r=8, p=1 și AES-256-GCM sunt identice cu `PQCDB003` și
 `PQCBKP02`. Identificatorul s-a schimbat pentru ca aplicațiile mai vechi să refuze
 fișierul, în loc să îi interpreteze greșit conținutul.

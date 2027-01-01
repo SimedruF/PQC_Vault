@@ -34,7 +34,8 @@ used for archives and databases.
 - multi-user login and first-time setup;
 - password manager with encrypted persistence;
 - encrypted database backup and restore;
-- optional local socket for a future browser extension (Linux, off by default);
+- browser extension that fills logins in Chrome, Chromium and Brave (Linux, off by default,
+  [browser_extension/README.md](browser_extension/README.md));
 - `pqcwallet-bridge`, the native messaging program for that extension
   ([browser_bridge/README.md](browser_bridge/README.md));
 - automatic lock after inactivity, with the screen, and before a suspend;

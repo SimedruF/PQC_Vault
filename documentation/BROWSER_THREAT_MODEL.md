@@ -1,6 +1,6 @@
 # Extensia de browser: model de amenințare
 
-Redactat la 1 ianuarie 2027, înainte de implementare; serverul local există acum. Protocolul este descris în
+Redactat la 1 ianuarie 2027. Serverul local, bridge-ul și extensia sunt implementate. Protocolul este descris în
 [BROWSER_PROTOCOL.md](BROWSER_PROTOCOL.md).
 
 ## Ce protejăm
@@ -21,10 +21,24 @@ Redactat la 1 ianuarie 2027, înainte de implementare; serverul local există ac
 | Altă extensie | Manifestul acceptă numai identificatorul extensiei PQCWallet; browserul este aprobat în aplicație | Identificatorul poate fi copiat de o extensie neîmpachetată; o extensie cu acces la pagină poate citi câmpurile completate |
 | Pagină care trimite mesaje extensiei | Adresa vine de la browser, nu din pagină; fără mesaje externe | Defecte în extensie sau în browser |
 | Alt utilizator al calculatorului | Director 0700, socket 0600, `SO_PEERCRED` | Administratorul are oricum acces |
-| Program ostil al aceluiași utilizator | Aprobare, jeton, limitarea cererilor, blocare automată | **Neacoperit:** poate citi jetonul din profilul browserului sau memoria aplicației |
+| Jeton furat din profilul browserului | Revocare în Settings; opțional, confirmarea fiecărei parole | Fără confirmare, jetonul dă acces cât timp seiful este deblocat |
+| Program ostil al aceluiași utilizator | Aprobare, jeton, limitarea cererilor, blocare automată | **Neacoperit:** poate citi jetonul din profilul browserului sau memoria aplicației și poate opri confirmarea din `config/settings.conf` |
 | Calculator nesupravegheat | [Blocare automată](SESSION_LOCK.md) și ștergerea secretelor | Intervalul până la blocare (implicit 10 minute) |
 | Mesaje malformate sau prea mari | Parser strict, limite, timp maxim, fuzzing | Defecte necunoscute |
 | Actualizare ostilă a extensiei | Cod inclus local, fără resurse externe, permisiuni minime | Compromiterea contului de publicare |
+
+## Măsuri în extensie
+
+- Fără acces permanent la pagini: implicit numai `activeTab`. Accesul la toate paginile
+  HTTPS este opțional și servește numai iconiței.
+- Popup-ul este singurul loc unde se alege un cont. Iconița din pagină doar îl deschide.
+- Codul care completează rulează izolat de scripturile paginii. Parola este trimisă numai
+  documentului verificat, nu tuturor cadrelor din pagină.
+- Câmpurile și adresa sunt reverificate după fiecare eveniment la care pagina poate reacționa.
+- Un formular care trimite la altă adresă cere confirmare; unul fără HTTPS este refuzat.
+- Jetonul nu este accesibil codului care rulează în pagini.
+
+Detaliile și limitele sunt în [browser_extension/README.md](../browser_extension/README.md).
 
 ## Criptografie
 
@@ -34,7 +48,7 @@ de operare. Nu există trafic de rețea de capturat, deci nu se aplică scenariu
 suplimentar de criptare nu ar opri un program al aceluiași utilizator.
 
 Jetonul de asociere are 256 de biți aleatorii. PQCWallet păstrează numai SHA-256 al
-lui, ceea ce este suficient pentru o valoare aleatorie, nu și pentru o parolă.
+lui, în seiful criptat, ceea ce este suficient pentru o valoare aleatorie, nu și pentru o parolă.
 
 ## Concluzie
 
