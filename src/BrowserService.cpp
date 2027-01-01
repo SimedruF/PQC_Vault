@@ -145,7 +145,8 @@ std::optional<std::string> BrowserService::Handle(std::uint64_t connection,
         if (!request.origin.empty() &&
             (!WebOrigin::Normalize(request.origin, origin) || origin != request.origin)) {
             error = Error::BadRequest;
-        } else if (request.command == Command::GetPassword && !passwords_.Allow(now)) {
+        } else if ((request.command == Command::GetPassword ||
+                    request.command == Command::CheckLogin) && !passwords_.Allow(now)) {
             error = Error::RateLimited;
         } else if (request.command == Command::UpdateLogin ||
                    (request.command == Command::GetPassword && confirm_passwords_)) {
@@ -197,6 +198,29 @@ Error BrowserService::Execute(const Request& request, EncryptedDatabase& databas
             }
             reply = BrowserProtocol::OkReply(
                 request.id, {{"username", entry.username}, {"password", entry.password}});
+            return Error::None;
+        }
+        // Tells whether a typed login is worth saving, without returning a password.
+        case Command::CheckLogin: {
+            std::string changed;
+            for (const auto& summary : database.findByOrigin(request.origin)) {
+                EncryptedDatabase::Entry entry;
+                if (summary.username != request.username ||
+                    !database.getEntry(summary.id, entry)) {
+                    continue;
+                }
+                if (entry.hasRecoverablePassword() &&
+                    database.verifyPassword(entry.id, request.password)) {
+                    reply = BrowserProtocol::OkReply(request.id, {{"state", "saved"}});
+                    return Error::None;
+                }
+                if (changed.empty()) {
+                    changed = entry.id;
+                }
+            }
+            reply = changed.empty()
+                ? BrowserProtocol::OkReply(request.id, {{"state", "new"}})
+                : BrowserProtocol::OkReply(request.id, {{"state", "changed"}, {"entry", changed}});
             return Error::None;
         }
         case Command::SaveLogin: {

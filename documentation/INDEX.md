@@ -40,6 +40,7 @@ This folder contains all documentation for the PQCWallet project, organized by c
 - **[browser_bridge/README.md](../browser_bridge/README.md)** - Programul de legătură: instalare și identificatorul extensiei
 - **[browser_extension/README.md](../browser_extension/README.md)** - Extensia: instalare, folosire, permisiuni și limite
 - **[BROWSER_THREAT_MODEL.md](BROWSER_THREAT_MODEL.md)** - Modelul de amenințare al extensiei de browser
+- **[CSV_IMPORT.md](CSV_IMPORT.md)** - Importul parolelor din Chrome, Brave și Firefox
 - **[SESSION_LOCK.md](SESSION_LOCK.md)** - Blocarea sesiunii, ștergerea memoriei și instanța unică
 - **[PATH_VALIDATION.md](PATH_VALIDATION.md)** - Validarea centralizată și izolarea canonică a căilor
 - **[IMGUI_FILE_DIALOG_GUIDE.md](IMGUI_FILE_DIALOG_GUIDE.md)** - File dialog implementation

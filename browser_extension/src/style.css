@@ -25,3 +25,13 @@ button.primary { border-color: var(--accent); background: var(--accent); color: 
 .account span { display: block; }
 .actions { display: flex; gap: 8px; margin-top: 12px; }
 [hidden] { display: none !important; }
+input:not([type=checkbox]), select { font: inherit; padding: 6px 8px; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+#username, #entry { width: 100%; }
+#length { width: 70px; margin-right: 12px; }
+.box { margin: 0 0 14px; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; }
+.box button { padding: 7px 10px; }
+details { margin-top: 12px; }
+summary { cursor: pointer; }
+.actions:not(:has(> :not([hidden]))) { display: none; }
+li { margin: 6px 0; overflow-wrap: anywhere; }

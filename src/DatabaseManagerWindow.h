@@ -1,6 +1,7 @@
 #ifndef DATABASE_MANAGER_WINDOW_H
 #define DATABASE_MANAGER_WINDOW_H
 
+#include "CsvImportDialog.h"
 #include "EncryptedDatabase.h"
 #include <imgui.h>
 #include <chrono>
@@ -85,6 +86,9 @@ private:
     bool show_statistics_popup_ = false;
     std::map<std::string, std::string> statistics_;
     bool reveal_password_ = false;
+    CsvImportDialog csv_import_;
+    int generated_length_ = 20;
+    bool generated_symbols_ = true;
 
     // Last password copied to the clipboard; removed from it after a delay.
     SecureMemory::SecureString copied_password_;
@@ -103,6 +107,7 @@ private:
     void renderAddEntryPopup();
     void renderEditEntryPopup();
     void renderEntryForm(bool editing);
+    bool generatePassword();
     void renderDeleteConfirmation();
     void renderBackupPopups();
     void renderStatisticsPopup();

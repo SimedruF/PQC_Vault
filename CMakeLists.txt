@@ -171,6 +171,8 @@ set(SOURCES
     src/EncryptedDatabase.cpp
     src/FormatValidation.cpp
     src/DatabaseManagerWindow.cpp
+    src/CsvImport.cpp
+    src/CsvImportDialog.cpp
     src/InstanceLock.cpp
     src/SecureAlloc.cpp
     src/UiPrivacy.cpp
@@ -482,6 +484,22 @@ if(BUILD_TESTING)
         target_compile_options(session_lock_test PRIVATE /W3 /utf-8)
     endif()
     add_test(NAME session_lock COMMAND session_lock_test)
+
+    add_executable(csv_import_test
+        test_files/csv_import_test.cpp
+        src/AtomicFile.cpp
+        src/CsvImport.cpp
+        src/EncryptedDatabase.cpp
+        src/FormatValidation.cpp
+    )
+    target_include_directories(csv_import_test PRIVATE src)
+    target_link_libraries(csv_import_test PRIVATE weborigin OpenSSL::Crypto)
+    if(UNIX)
+        target_compile_options(csv_import_test PRIVATE -Wall -Wextra)
+    elseif(WIN32)
+        target_compile_options(csv_import_test PRIVATE /W3 /utf-8)
+    endif()
+    add_test(NAME csv_import COMMAND csv_import_test)
 
     add_executable(browser_service_test
         test_files/browser_service_test.cpp

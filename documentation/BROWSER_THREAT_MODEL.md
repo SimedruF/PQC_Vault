@@ -19,6 +19,9 @@ Redactat la 1 ianuarie 2027. Serverul local, bridge-ul și extensia sunt impleme
 | Clickjacking, câmpuri ascunse | Alegerea contului în popup-ul extensiei; câmpurile invizibile sunt ignorate | Detectarea vizibilității nu este perfectă |
 | Redirecționare în timpul completării | Adresa este reverificată înainte de completare | Interval foarte scurt între verificare și completare |
 | Altă extensie | Manifestul acceptă numai identificatorul extensiei PQCWallet; browserul este aprobat în aplicație | Identificatorul poate fi copiat de o extensie neîmpachetată; o extensie cu acces la pagină poate citi câmpurile completate |
+| Pagină care provoacă salvări | Numai după tastare și clic reale; întrebarea apare în popup, iar înlocuirea cere aprobare în aplicație | O pagină poate face să apară întrebarea pentru date alese de ea |
+| Parolă tastată, nesalvată încă | Numai în memoria browserului, maximum 10 minute (60 pentru una generată) | Cine poate citi memoria browserului o vede |
+| Export CSV din browser | Avertisment, previzualizare și ștergerea fișierului la cerere | Copii în backup-uri, sincronizare sau pe disc după ștergere |
 | Pagină care trimite mesaje extensiei | Adresa vine de la browser, nu din pagină; fără mesaje externe | Defecte în extensie sau în browser |
 | Alt utilizator al calculatorului | Director 0700, socket 0600, `SO_PEERCRED` | Administratorul are oricum acces |
 | Jeton furat din profilul browserului | Revocare în Settings; opțional, confirmarea fiecărei parole | Fără confirmare, jetonul dă acces cât timp seiful este deblocat |
@@ -30,12 +33,14 @@ Redactat la 1 ianuarie 2027. Serverul local, bridge-ul și extensia sunt impleme
 ## Măsuri în extensie
 
 - Fără acces permanent la pagini: implicit numai `activeTab`. Accesul la toate paginile
-  HTTPS este opțional și servește numai iconiței.
+  HTTPS este opțional și servește iconiței și întrebării despre salvare.
 - Popup-ul este singurul loc unde se alege un cont. Iconița din pagină doar îl deschide.
 - Codul care completează rulează izolat de scripturile paginii. Parola este trimisă numai
   documentului verificat, nu tuturor cadrelor din pagină.
 - Câmpurile și adresa sunt reverificate după fiecare eveniment la care pagina poate reacționa.
 - Un formular care trimite la altă adresă cere confirmare; unul fără HTTPS este refuzat.
+- Întrebarea despre salvare apare numai în popup și arată adresa. Parola tastată nu este
+  trimisă popup-ului și nu este scrisă pe disc.
 - Jetonul nu este accesibil codului care rulează în pagini.
 
 Detaliile și limitele sunt în [browser_extension/README.md](../browser_extension/README.md).

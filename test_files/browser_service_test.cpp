@@ -82,6 +82,8 @@ void TestParser() {
         Message("associate", Field("browser", "Test") + "," + Field("code", "012345")),
         Message("find-logins", token + "," + origin),
         Message("get-password", token + "," + origin + "," + entry),
+        Message("check-login", token + "," + origin + "," + Field("username", "ana") + "," +
+                                   Field("password", "p")),
         Message("save-login", token + "," + origin + "," + Field("username", "ana") + "," +
                                   Field("password", "p") + "," + Field("title", "")),
         Message("update-login", token + "," + origin + "," + entry + "," +
@@ -229,6 +231,8 @@ void TestService(const std::filesystem::path& directory) {
         return std::vector<std::string>{
             Message("find-logins", site),
             Message("get-password", site + "," + Field("entry", entry.id)),
+            Message("check-login", site + "," + Field("username", "ana") + "," +
+                                       Field("password", "p")),
             Message("save-login", site + "," + Field("username", "new") + "," +
                                       Field("password", "p") + "," + Field("title", "")),
             Message("update-login", site + "," + Field("entry", entry.id) + "," +
@@ -320,6 +324,23 @@ void TestService(const std::filesystem::path& directory) {
                               token + "," + Field("origin", "https://old.example.com") + "," +
                                   Field("entry", verifierOnly.id))), "no_password"),
           "an older entry without a readable password is reported");
+
+    // Comparing a typed login
+    const auto compare = [&](const std::string& address, const std::string& user,
+                             const std::string& password) {
+        return ask(Message("check-login", token + "," + Field("origin", address) + "," +
+                                              Field("username", user) + "," +
+                                              Field("password", password))).value();
+    };
+    Check(Value(compare(ORIGIN, "ana", "synthetic-password-1"), "state") == "saved" &&
+              Value(compare(ORIGIN, "maria", "synthetic-password-1"), "state") == "new" &&
+              Value(compare(ORIGIN, "other-user", "synthetic-password-1"), "state") == "new",
+          "a typed login is compared only with this website");
+    reply = compare(ORIGIN, "ana", "typed");
+    Check(Value(reply, "state") == "changed" && Value(reply, "entry") == entry.id &&
+              !Contains(reply, "synthetic-password"), "a different password is reported, not sent");
+    Check(Value(compare("https://old.example.com", "old-user", "typed"), "state") == "changed",
+          "an older entry can be completed");
 
     // Writing
     const auto save = [&](const std::string& user, const std::string& title) {
@@ -468,6 +489,15 @@ void TestService(const std::filesystem::path& directory) {
     Check(allowed && IsError(service.Handle(7, get, &database, now + 30.0), "rate_limited") &&
               IsOk(service.Handle(7, get, &database, now + 61.0)),
           "ten passwords in a minute");
+    const std::string guess = Message("check-login",
+        token + "," + Field("origin", "https://other.example.com") + "," +
+            Field("username", "other-user") + "," + Field("password", "guess"));
+    now += 200.0;
+    for (int i = 0; i < 10; ++i) {
+        allowed = allowed && IsOk(service.Handle(7, guess, &database, now + i));
+    }
+    Check(allowed && IsError(service.Handle(7, guess, &database, now + 30.0), "rate_limited"),
+          "guessing is limited like reading");
     now += 200.0;
     for (int i = 0; i < 5; ++i) {
         service.Handle(7, associate, &database, now + i);

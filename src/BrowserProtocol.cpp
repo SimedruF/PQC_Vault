@@ -36,6 +36,7 @@ constexpr CommandInfo COMMANDS[] = {
     {Command::Associate, "associate", BROWSER | CODE},
     {Command::FindLogins, "find-logins", TOKEN | ORIGIN},
     {Command::GetPassword, "get-password", TOKEN | ORIGIN | ENTRY},
+    {Command::CheckLogin, "check-login", TOKEN | ORIGIN | USERNAME | PASSWORD},
     {Command::SaveLogin, "save-login", TOKEN | ORIGIN | USERNAME | PASSWORD | TITLE},
     {Command::UpdateLogin, "update-login", TOKEN | ORIGIN | ENTRY | PASSWORD},
     {Command::GeneratePassword, "generate-password", TOKEN | LENGTH | SYMBOLS},

@@ -1,7 +1,7 @@
 import {describe} from "./messages.js";
 import {request, savedToken} from "./native.js";
 
-const ICON_ACCESS = {origins: ["https://*/*"]};
+const PAGE_ACCESS = {origins: ["https://*/*"]};
 const element = (id) => document.getElementById(id);
 const show = (text) => { element("status").textContent = text; };
 
@@ -55,13 +55,49 @@ element("connect").addEventListener("click", async () => {
   element("connect").disabled = false;
 });
 
-element("icons").addEventListener("change", async ({target}) => {
-  await (target.checked ? chrome.permissions.request(ICON_ACCESS)
-                        : chrome.permissions.remove(ICON_ACCESS));
-  target.checked = await chrome.permissions.contains(ICON_ACCESS);
-});
+// Both features use the same access, which is given back when neither is wanted.
+const FEATURES = ["icons", "save"];
 
-element("icons").checked = await chrome.permissions.contains(ICON_ACCESS);
+async function showFeatures() {
+  const allowed = await chrome.permissions.contains(PAGE_ACCESS);
+  const saved = await chrome.storage.local.get(FEATURES);
+  for (const id of FEATURES) {
+    element(id).checked = allowed && saved[id] !== false;
+  }
+}
+
+for (const id of FEATURES) {
+  element(id).addEventListener("change", async () => {
+    const wanted = Object.fromEntries(FEATURES.map((name) => [name, element(name).checked]));
+    if (element(id).checked) {
+      await chrome.permissions.request(PAGE_ACCESS); // First, while the click still counts
+    }
+    await chrome.storage.local.set(wanted);
+    if (!Object.values(wanted).includes(true)) {
+      await chrome.permissions.remove(PAGE_ACCESS);
+    }
+    await showFeatures();
+  });
+}
+
+async function showNever() {
+  const {never = []} = await chrome.storage.local.get("never");
+  element("never").hidden = never.length === 0;
+  element("sites").replaceChildren(...never.map((origin) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.textContent = "Remove";
+    button.addEventListener("click", async () => {
+      await chrome.storage.local.set({never: never.filter((other) => other !== origin)});
+      await showNever();
+    });
+    item.append(origin, " ", button);
+    return item;
+  }));
+}
+
+await showFeatures();
+await showNever();
 const [{shortcut}] = await chrome.commands.getAll();
 element("shortcut").textContent = shortcut
   ? `${shortcut} opens the accounts of the page; Enter fills the first one.`

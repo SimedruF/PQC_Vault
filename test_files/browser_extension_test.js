@@ -115,15 +115,43 @@ const CASES = [
    `<iframe src="https://evil.test/inner" width=400 height=200></iframe>`, {}, "No login field"],
 ];
 
+// Pages for saving a login: what they send leads to /home, or back to them with "wrong".
+const sent = (content, action) => form(content, `method=post action="${action}"`);
+const PAGES = {
+  "/login": sent(LOGIN, "/login"),
+  "/register": sent(`<input id=u name=email type=email><input id=p type=password name=password
+    autocomplete=new-password><input id=c type=password name=confirm>`, "/register"),
+  "/short": sent(`<input id=p type=password autocomplete=new-password maxlength=6>`, "/short"),
+  "/change": sent(`<input id=o type=password name=current autocomplete=current-password>
+    <input id=p type=password name=password autocomplete=new-password>
+    <input id=c type=password name=confirm autocomplete=new-password>`, "/change"),
+  "/step1": sent(`<input id=u name=username autocomplete=username>`, "/step1"),
+  "/step2": sent(`<input id=p type=password name=password>`, "/step2"),
+  "/script": `<div id=x>${LOGIN}<button type=button onclick="setTimeout(()=>{
+    x.innerHTML='<p>Welcome</p>'},300)">Go</button></div>`,
+  "/home": `<p id=home>Welcome</p><form><input id=n name=email><button type=button>Subscribe
+    </button></form>`,
+};
+
 function startServers(directory) {
   execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt",
     "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=login.test",
     "-keyout", path.join(directory, "key"), "-out", path.join(directory, "cert")],
     {stdio: "ignore"});
   const respond = (request, response) => {
+    if (request.method === "POST") {
+      let data = "";
+      request.on("data", (part) => { data += part; });
+      request.on("end", () => {
+        const next = request.url === "/step1" ? "/step2"
+          : new URLSearchParams(data).get("password")?.startsWith("wrong") ? request.url : "/home";
+        response.writeHead(303, {Location: next}).end();
+      });
+      return;
+    }
     const found = request.headers.host.startsWith("login.test")
       ? CASES[Number(request.url.slice(1))] : undefined;
-    const body = found ? found[1] : form(LOGIN);
+    const body = found ? found[1] : PAGES[request.url] ?? form(LOGIN);
     response.writeHead(200, {"Content-Type": "text/html", ...(found?.[5] ?? {})});
     response.end(`<!DOCTYPE html><title>t</title><body>${body}
       <script>window.messages=[];addEventListener("message",(e)=>messages.push(e.data))</script>`);
@@ -186,10 +214,10 @@ class Browser {
   async attach(targetId) {
     const {sessionId} = await this.send("Target.attachToTarget", {targetId, flatten: true});
     return {
-      targetId,
+      targetId, sessionId,
       run: async (expression) => {
         const {result, exceptionDetails} = await this.send("Runtime.evaluate", {
-          expression, awaitPromise: true, returnByValue: true, userGesture: true}, sessionId);
+          expression, awaitPromise: true, returnByValue: true}, sessionId);
         if (exceptionDetails) throw new Error(exceptionDetails.exception?.description);
         return result.value;
       },
@@ -229,6 +257,239 @@ class Browser {
   stop() {
     try { process.kill(-this.process.pid, "SIGKILL"); } catch { /* already closed */ }
   }
+}
+
+// Types as a user does; the extension ignores what scripts of a page do.
+async function click(browser, page, selector) {
+  const box = await page.run(`(({x,y,width,height})=>({x:x+width/2,y:y+height/2}))(
+    document.querySelector("${selector}").getBoundingClientRect())`);
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await browser.send("Input.dispatchMouseEvent",
+                       {type, ...box, button: "left", clickCount: 1}, page.sessionId);
+  }
+}
+async function type(browser, page, values) {
+  for (const [id, text] of Object.entries(values)) {
+    await page.run(`document.getElementById("${id}").select()`);
+    await browser.send("Input.insertText", {text}, page.sessionId);
+  }
+}
+
+async function testSaving(browser, options, directory, requests) {
+  const SITE = "https://shop.test";
+  const vault = () => JSON.parse(fs.readFileSync(path.join(directory, "vault.json"), "utf8"))
+    .filter(({origin}) => origin === SITE).map(({username, password}) => `${username}:${password}`);
+  const popups = () => browser.targets(`${ID}/popup.html`);
+  const question = (popup) => popup.run(`document.getElementById("login").hidden ? ""
+    : document.getElementById("question").textContent + " " +
+      document.getElementById("login-site").textContent`);
+  const press = async (popup, id) => {
+    await popup.run(`document.getElementById("${id}").click()`);
+    await browser.until(() => popup.run(`!/^(Saving|Filling|Reading)/.test(
+      document.getElementById("status").textContent)`).catch(() => true));
+    await sleep(100);
+  };
+  const pending = () => options.run(`chrome.storage.session.get().then((all)=>
+    Object.keys(all).length)`);
+  const end = async (page, popup) => {
+    if (popup && await popup.isOpen()) await browser.close(popup);
+    await browser.close(page);
+    await sleep(150);
+  };
+  // Signs in and returns the page, with the popup if the extension opened it.
+  const signIn = async (address, values, wanted = true) => {
+    const page = await browser.open(SITE + address);
+    await sleep(300);
+    await type(browser, page, values);
+    await click(browser, page, "button");
+    const opened = await browser.until(async () => (await popups()).length > 0,
+                                       wanted ? 8000 : 2500);
+    const popup = opened ? await browser.attachPopup() : undefined;
+    return {page, popup};
+  };
+
+  let {page, popup} = await signIn("/login", {u: "ion", p: "first-password"});
+  check(popup && await question(popup) === "Save this login? shop.test", "a new login is offered",
+        popup && await question(popup));
+  check(await popup.run(`document.getElementById("username").value`) === "ion" &&
+        !(await popup.run(`document.documentElement.outerHTML`)).includes("first-password"),
+        "  with its username and without its password");
+  check(await page.run(`location.pathname`) === "/home", "  after the login succeeded");
+  await press(popup, "save");
+  check(vault().join() === "ion:first-password", "  and saved", vault());
+  check(await pending() === 0, "  and then forgotten by the extension");
+  await end(page, popup);
+
+  ({page, popup} = await signIn("/login", {u: "ion", p: "first-password"}, false));
+  check(!popup && await pending() === 0, "a saved login is not offered again");
+  await end(page, popup);
+
+  ({page, popup} = await signIn("/login", {u: "ion", p: "wrong-password"}, false));
+  check(!popup, "a login that failed is not offered");
+  await page.run(`location.href="/home"`);
+  await sleep(1500);
+  check((await popups()).length === 0, "  not even on the next page");
+  await end(page, popup);
+  check(await pending() === 0, "  and is forgotten when the tab closes");
+
+  ({page, popup} = await signIn("/login", {u: "ion", p: "second-password"}));
+  check(popup && (await question(popup)).startsWith("Update"), "a changed password is offered");
+  await press(popup, "save");
+  check(vault().join() === "ion:second-password", "  and updated", vault());
+  await end(page, popup);
+
+  ({page, popup} = await signIn("/change", {o: "second-password", p: "third-password",
+                                            c: "third-password"}));
+  check(popup && (await question(popup)).startsWith("Update") && await popup.run(
+    `document.getElementById("entry").selectedOptions[0].textContent`) === "ion (Saved)",
+    "a page that changes the password offers the saved account");
+  await press(popup, "save");
+  check(vault().join() === "ion:third-password", "  and the new password is the one saved", vault());
+  await end(page, popup);
+
+  ({page, popup} = await signIn("/script", {u: "ema", p: "script-password"}));
+  check(popup && await popup.run(`document.getElementById("username").value`) === "ema",
+        "a login without a navigation is offered");
+  await press(popup, "later");
+  check(vault().length === 1 && await pending() === 0, "  \"Not now\" forgets it");
+  await end(page, popup);
+
+  page = await browser.open(`${SITE}/step1`);
+  await sleep(300);
+  await type(browser, page, {u: "dan"});
+  await click(browser, page, "button");
+  await browser.until(() => page.run(`location.pathname === "/step2" && !!window.p`)
+    .catch(() => false));
+  await sleep(900);
+  await type(browser, page, {p: "step-password"});
+  await click(browser, page, "button");
+  popup = await browser.attachPopup();
+  check(await popup.run(`document.getElementById("username").value`) === "dan",
+        "a login in two steps is offered with its username");
+  fs.writeFileSync(path.join(directory, "locked"), "");
+  await press(popup, "save");
+  check((await popup.status()).includes("locked") && await pending() === 1,
+        "  it waits while PQC Wallet is locked", await popup.status());
+  fs.rmSync(path.join(directory, "locked"));
+  await end({targetId: popup.targetId});
+  popup = await browser.popup(page);
+  await press(popup, "save");
+  check(vault().includes("dan:step-password"), "  and is saved after that", vault());
+  await end(page, popup);
+
+  // A generated password: created, saved, modified and filled without copying it
+  page = await browser.open(`${SITE}/register`);
+  await sleep(300);
+  await type(browser, page, {u: "eva@shop.test"});
+  popup = await browser.popup(page);
+  await popup.run(`document.getElementById("length").value = 24`);
+  await press(popup, "generate");
+  let values = await page.run(VALUES);
+  check(values.p.length === 24 && values.p === values.c && values.u === "eva@shop.test",
+        "a password is generated and filled, with its confirmation", values);
+  check((await question(popup)).startsWith("Save"), "  and offered before the form is sent");
+  await end({targetId: popup.targetId});
+  await click(browser, page, "button");
+  popup = await browser.attachPopup();
+  check(await popup.run(`document.getElementById("username").value`) === "eva@shop.test",
+        "  and again after it");
+  await press(popup, "save");
+  check(vault().includes(`eva@shop.test:${values.p}`), "  and saved");
+  await end(page, popup);
+
+  page = await browser.open(`${SITE}/change`);
+  await sleep(300);
+  await type(browser, page, {o: values.p});
+  popup = await browser.popup(page);
+  await press(popup, "generate");
+  const changed = await page.run(VALUES);
+  check(changed.o === values.p && changed.p === changed.c && changed.p !== values.p,
+        "a generated password does not replace the current one in the page");
+  check((await question(popup)).startsWith("Save") &&
+        await popup.run(`document.getElementById("username").value`) === "",
+        "  and no saved account is assumed for it");
+  await popup.run(`{const e=document.getElementById("entry");
+    e.value=[...e.options].find((o)=>o.textContent.startsWith("eva")).value;
+    e.dispatchEvent(new Event("change"))}`);
+  check((await question(popup)).startsWith("Update"), "  the user chooses the account");
+  await press(popup, "save");
+  check(vault().includes(`eva@shop.test:${changed.p}`), "  which is updated");
+  await end(page, popup);
+
+  page = await browser.open(`${SITE}/login`);
+  popup = await browser.popup(page);
+  const index = await popup.run(`[...document.querySelectorAll(".account")].findIndex(
+    (b)=>b.textContent.startsWith("eva"))`);
+  await choose(browser, popup, `.account:nth-child(${index + 1})`);
+  check(same(await page.run(VALUES), {u: "eva@shop.test", p: changed.p}),
+        "  and then filled in the login page");
+  await end(page, popup);
+
+  page = await browser.open(`${SITE}/short`);
+  popup = await browser.popup(page);
+  const generated = requests().split("generate-password").length;
+  await press(popup, "generate");
+  check((await popup.status()).includes("short") && (await page.run(VALUES)).p === "" &&
+        requests().split("generate-password").length === generated,
+        "no password is generated for a field that would cut it", await popup.status());
+  await end(page, popup);
+
+  // On request, before the login is sent
+  page = await browser.open(`${SITE}/login`);
+  await sleep(300);
+  await type(browser, page, {u: "ion", p: "typed-password"});
+  popup = await browser.popup(page);
+  await press(popup, "read");
+  check((await question(popup)).startsWith("Update"), "a typed login can be saved on request");
+  await end(page, popup);
+
+  // Another username that already exists is offered as an update.
+  page = await browser.open(`${SITE}/login`);
+  await sleep(300);
+  await type(browser, page, {p: "typed-password"});
+  popup = await browser.popup(page);
+  await press(popup, "read");
+  await popup.run(`{const e=document.getElementById("entry");e.value="";
+    e.dispatchEvent(new Event("change"));document.getElementById("username").value="dan"}`);
+  await press(popup, "save");
+  check((await popup.status()).includes("already saved") &&
+        (await question(popup)).startsWith("Update") && vault().includes("dan:step-password"),
+        "an existing account is never replaced by saving a new one", await popup.status());
+  await end(page, popup);
+
+  // Scripts of the page
+  page = await browser.open(`${SITE}/login`);
+  await sleep(300);
+  await page.run(`u.value="fake";p.value="fake-password";
+    document.querySelector("button").click()`);
+  await sleep(2000);
+  check((await popups()).length === 0 && await pending() === 0,
+        "a login sent by a script of the page is ignored");
+  await end(page);
+
+  ({page, popup} = await signIn("/login", {u: "zoe", p: "never-password"}));
+  await press(popup, "never");
+  await end(page, popup);
+  ({page, popup} = await signIn("/login", {u: "zoe", p: "never-password"}, false));
+  check(!popup && await pending() === 0 && !vault().some((login) => login.startsWith("zoe")),
+        "\"Never here\" stops the question for the website");
+  await end(page, popup);
+  const stored = JSON.stringify(await options.run(`chrome.storage.local.get()`));
+  check(JSON.stringify(Object.keys(JSON.parse(stored)).sort()) ===
+        `["generator","never","token"]` && !/-password|@/.test(stored),
+        "no login is written to the storage of the extension", Object.keys(JSON.parse(stored)));
+  const list = await browser.open(`chrome-extension://${ID}/options.html`);
+  await browser.until(() => list.run(`!!document.querySelector("#sites button")`));
+  check((await list.run(`document.getElementById("sites").textContent`)).startsWith(SITE),
+        "the options list the website");
+  await list.run(`document.querySelector("#sites button").click()`);
+  await browser.until(() => list.run(`document.getElementById("never").hidden`));
+  check(!(await list.run(`chrome.storage.local.get("never")`)).never.length, "  and remove it");
+  await list.run(`chrome.storage.local.set({save:false})`);
+  await sleep(500);
+  ({page, popup} = await signIn("/login", {u: "zoe", p: "never-password"}, false));
+  check(!popup && await pending() === 0, "nothing is watched when the option is off");
+  await end(page, popup);
 }
 
 // Chooses the first account and returns the message that stays, or undefined if the popup closed.
@@ -395,6 +656,10 @@ async function test(binary) {
     check(same(await page.run(VALUES), NONE), "the icon opens the popup and fills nothing");
     check(await choose(browser, popup) === undefined && same(await page.run(VALUES), BOTH),
           "the account chosen in the popup is filled");
+    await browser.close(page);
+
+    const settings = await browser.open(`chrome-extension://${ID}/options.html`);
+    await testSaving(browser, settings, directory, requests);
   } catch (error) {
     check(false, error.stack);
   } finally {

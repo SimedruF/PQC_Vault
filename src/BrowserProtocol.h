@@ -27,6 +27,7 @@ enum class Command {
     Associate,
     FindLogins,
     GetPassword,
+    CheckLogin,
     SaveLogin,
     UpdateLogin,
     GeneratePassword,

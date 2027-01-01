@@ -117,6 +117,9 @@ void DatabaseManagerWindow::render() {
                     clearBackupSensitiveState();
                     show_import_backup_popup_ = true;
                 }
+                if (ImGui::MenuItem("Import from Browser")) {
+                    csv_import_.Open();
+                }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Change Master Password")) {
                     request_ = Request::ChangeMasterPassword;
@@ -172,6 +175,9 @@ void DatabaseManagerWindow::render() {
         renderDeleteConfirmation();
         renderBackupPopups();
         renderStatisticsPopup();
+        if (csv_import_.Draw(*database_)) {
+            updateFilteredEntries();
+        }
         
     }
     ImGui::End();
@@ -214,15 +220,7 @@ void DatabaseManagerWindow::renderToolbar() {
     if (ImGui::Button("Generate Password")) {
         // Opens the new-entry form with the generated password already filled in.
         clearInputFields();
-        std::string password = GeneratePassword(16);
-        if (password.empty()) {
-            showError("Failed to generate a password");
-        } else {
-            strcpy(new_password_, password.c_str());
-            strcpy(confirm_password_, password.c_str());
-            SecureMemory::Cleanse(password);
-            show_add_entry_popup_ = true;
-        }
+        show_add_entry_popup_ = generatePassword();
     }
 }
 
@@ -402,6 +400,19 @@ void DatabaseManagerWindow::renderEntryDetails() {
     }
 }
 
+bool DatabaseManagerWindow::generatePassword() {
+    std::string password =
+        GeneratePassword(static_cast<std::size_t>(generated_length_), generated_symbols_);
+    if (password.empty()) {
+        showError("Failed to generate a password");
+        return false;
+    }
+    std::snprintf(new_password_, sizeof(new_password_), "%s", password.c_str());
+    std::snprintf(confirm_password_, sizeof(confirm_password_), "%s", password.c_str());
+    SecureMemory::Cleanse(password);
+    return true;
+}
+
 // Fields shared by the add and edit dialogs.
 void DatabaseManagerWindow::renderEntryForm(bool editing) {
     if (!error_message_.empty()) {
@@ -425,11 +436,14 @@ void DatabaseManagerWindow::renderEntryForm(bool editing) {
         ImGui::TextDisabled("Leave both empty to keep the current password.");
     }
     if (ImGui::Button("Generate Password")) {
-        std::string password = GeneratePassword(16);
-        std::snprintf(new_password_, sizeof(new_password_), "%s", password.c_str());
-        std::snprintf(confirm_password_, sizeof(confirm_password_), "%s", password.c_str());
-        SecureMemory::Cleanse(password);
+        generatePassword();
     }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(Settings::DialogSize(110.0f, 0.0f).x);
+    ImGui::SliderInt("##length", &generated_length_, 8, 128, "%d characters",
+                     ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SameLine();
+    ImGui::Checkbox("Symbols", &generated_symbols_);
     ImGui::InputTextMultiline("Websites", new_origins_, sizeof(new_origins_),
                               ImVec2(fieldWidth, lineHeight * 2.0f + padding));
     ImGui::TextDisabled("One https address per line, such as example.com");
@@ -898,6 +912,7 @@ void DatabaseManagerWindow::clearSensitiveUiState() {
     SecureMemory::Cleanse(confirm_password_);
     SecureMemory::Cleanse(verification_password_);
     clearBackupSensitiveState();
+    csv_import_.Clear();
     password_verified_ = false;
     reveal_password_ = false;
 }

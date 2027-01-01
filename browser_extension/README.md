@@ -1,6 +1,6 @@
 # Extensia de browser PQC Wallet
 
-Completează utilizatorul și parola din PQCWallet, de pe același calculator. Comunică prin
+Completează și salvează conturi în PQCWallet, de pe același calculator. Comunică prin
 [pqcwallet-bridge](../browser_bridge/README.md). Nu are server, analytics sau resurse externe.
 Riscurile sunt descrise în
 [BROWSER_THREAT_MODEL.md](../documentation/BROWSER_THREAT_MODEL.md).
@@ -19,11 +19,13 @@ cmake --build build                  # aplicația și programul de legătură
 3. Apasă pe iconița extensiei, apoi „Connect”. Aprobă în PQCWallet numai dacă vezi același cod.
 
 Browserul citește extensia din acel director: nu îl șterge. După o actualizare a proiectului,
-rulează din nou scripturile și apasă „Reload” în `chrome://extensions`.
+rulează din nou scripturile și apasă „Reload” în `chrome://extensions`. Fără „Reload”,
+browserul poate folosi în continuare codul vechi.
 
 **Firefox:** `build/browser_extension/firefox` se poate încărca temporar din
 `about:debugging`, până la închiderea browserului. Instalarea permanentă cere o semnătură
-Mozilla. Legătura cu PQCWallet din Firefox snap nu este confirmată.
+Mozilla. La prima conectare, acceptă întrebarea Firefox despre pornirea programului de
+legătură.
 
 ## Folosire
 
@@ -34,6 +36,21 @@ Mozilla. Legătura cu PQCWallet din Firefox snap nu este confirmată.
 - Opțional, din „Connection and options”, poți afișa o iconiță în câmpurile de login. Ea
   numai deschide lista de conturi.
 
+### Salvare
+
+- **Automat (opțional):** activează „Offer to save a login after you sign in” din
+  „Connection and options”. După login, extensia întreabă dacă salvezi contul sau
+  actualizezi parola. „Never here” oprește întrebarea pentru site; lista este în opțiuni.
+- **La cerere:** înainte de a trimite formularul, deschide extensia și alege „New account
+  or new password”, apoi „Save what I typed”. Nu cere acces la toate paginile.
+- **Parolă nouă:** în același loc, „Generate and fill” o completează în câmpurile pentru
+  parola nouă. Salveaz-o înainte de a închide pagina.
+- Înlocuirea unei parole cere aprobare în PQCWallet.
+- Dacă întrebarea nu apare singură, iconița din bară arată „+”.
+
+Parolele salvate deja în browser se importă din PQCWallet:
+[CSV_IMPORT.md](../documentation/CSV_IMPORT.md).
+
 ## Permisiuni
 
 | Permisiune | Motiv |
@@ -41,8 +58,8 @@ Mozilla. Legătura cu PQCWallet din Firefox snap nu este confirmată.
 | `activeTab` | acces la pagina curentă, numai după ce deschizi extensia |
 | `scripting` | găsirea și completarea câmpurilor |
 | `nativeMessaging` | legătura cu PQCWallet |
-| `storage` | jetonul de asociere |
-| `https://*/*` (opțională, oprită) | iconița din câmpuri; o acorzi din opțiuni |
+| `storage` | jetonul, opțiunile și site-urile din „Never here” |
+| `https://*/*` (opțională, oprită) | iconița din câmpuri și întrebarea despre salvare; o acorzi din opțiuni |
 
 ## Când nu completează
 
@@ -63,6 +80,10 @@ Parola este cerută de la PQCWallet numai după aceste verificări. Ele sunt rep
 - Un element opac care nu primește clicuri (`pointer-events: none`) poate acoperi câmpul
   fără să fie observat.
 - Jetonul este păstrat necriptat în profilul browserului. Poate fi revocat din PQCWallet.
+- O parolă tastată și nesalvată rămâne în memoria browserului cel mult 10 minute, iar una
+  generată, 60 de minute sau până la închiderea paginii.
+- Întrebarea despre salvare nu apare pentru formulare din iframe-uri, în ferestre private
+  sau când pagina arată în continuare un formular de login. Folosește salvarea la cerere.
 - Iconița nu apare în iframe-uri, în shadow DOM și peste ferestrele modale ale paginii.
   Popup-ul funcționează și în primele două cazuri.
 
@@ -70,6 +91,7 @@ Parola este cerută de la PQCWallet numai după aceste verificări. Ele sunt rep
 
 - `src/native.js`: cererile către PQCWallet; `src/background.js`: deciziile;
 - `src/page.js`: găsirea și completarea câmpurilor, izolat de scripturile paginii;
+- `src/capture.js`: observă trimiterea unui login; `src/typed.js`: loginurile nesalvate încă;
 - `src/icon.js`: iconița opțională; `src/popup.*`, `src/options.*`: interfața;
 - `manifests/`: manifestul pentru fiecare tip de browser.
 

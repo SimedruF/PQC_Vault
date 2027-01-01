@@ -661,6 +661,32 @@ bool DecodeOlderDatabase(const std::string& payload, SimpleJSON& json, bool& los
     return valid;
 }
 
+// Checks the fields and brings the addresses to their canonical form.
+bool NormalizeEntry(EncryptedDatabase::Entry& entry) {
+    using Database = EncryptedDatabase;
+    if (!IsRecordId(entry.id) || entry.title.empty() || entry.username.empty() ||
+        entry.origins.size() > MAX_ORIGINS || !Database::isStorableField(entry.title) ||
+        !Database::isStorableField(entry.username) || !Database::isStorableField(entry.email) ||
+        !Database::isStorableField(entry.unconfirmed_address) ||
+        !Database::isStorableText(entry.notes)) {
+        std::cerr << "[X] Entry has an empty or invalid field" << std::endl;
+        return false;
+    }
+    std::vector<std::string> origins;
+    for (const auto& address : entry.origins) {
+        std::string origin;
+        if (!WebOrigin::Normalize(address, origin)) {
+            std::cerr << "[X] Entry has an invalid website address" << std::endl;
+            return false;
+        }
+        if (std::find(origins.begin(), origins.end(), origin) == origins.end()) {
+            origins.push_back(origin);
+        }
+    }
+    entry.origins = std::move(origins);
+    return true;
+}
+
 } // namespace
 
 EncryptedDatabase::EncryptedDatabase(const std::string& database_path, const std::string& master_password)
@@ -734,67 +760,82 @@ bool EncryptedDatabase::isStorableText(const std::string& value) {
     });
 }
 
-// Validates, normalizes and persists one entry, restoring the memory on failure.
-bool EncryptedDatabase::storeEntry(const Entry& entry) {
-    if (!is_loaded_ || !IsRecordId(entry.id) || entry.title.empty() ||
-        entry.username.empty() || entry.origins.size() > MAX_ORIGINS ||
-        !isStorableField(entry.title) || !isStorableField(entry.username) ||
-        !isStorableField(entry.email) || !isStorableField(entry.unconfirmed_address) ||
-        !isStorableText(entry.notes)) {
-        std::cerr << "[X] Entry has an empty or invalid field" << std::endl;
-        return false;
-    }
-    Entry normalized = entry;
-    normalized.origins.clear();
-    for (const auto& address : entry.origins) {
-        std::string origin;
-        if (!WebOrigin::Normalize(address, origin)) {
-            std::cerr << "[X] Entry has an invalid website address" << std::endl;
-            return false;
+// Exchanges the changes with the stored records, so that a second call undoes the first.
+bool EncryptedDatabase::saveRecords(Changes changes) {
+    const auto exchange = [this, &changes] {
+        for (auto& [key, value] : changes) {
+            const auto stored = database_json_.data.find(key);
+            if (stored == database_json_.data.end()) {
+                if (value) {
+                    database_json_.data[key].swap(*value);
+                    value.reset();
+                }
+            } else if (value) {
+                stored->second.swap(*value);
+            } else {
+                value.emplace().swap(stored->second);
+                database_json_.data.erase(stored);
+            }
         }
-        if (std::find(normalized.origins.begin(), normalized.origins.end(), origin) ==
-            normalized.origins.end()) {
-            normalized.origins.push_back(origin);
-        }
-    }
-
-    std::string value = EncodeEntry(normalized);
-    SecureMemory::ScopedCleanse guard(value);
-    return saveRecord(EntryKey(entry.id), &value);
-}
-
-bool EncryptedDatabase::saveRecord(const std::string& key, const std::string* value) {
+    };
     const bool previousModifiedState = is_modified_;
-    auto previous = database_json_.data.extract(key);
-    if (value != nullptr) {
-        database_json_.data[key] = *value;
-    }
+    exchange();
     is_modified_ = true;
-    if (!saveDatabase()) {
-        if (value != nullptr) {
-            SecureMemory::Cleanse(database_json_.data[key]);
-            database_json_.data.erase(key);
-        }
-        if (!previous.empty()) {
-            database_json_.data.insert(std::move(previous));
-        }
+    const bool saved = saveDatabase();
+    if (!saved) {
+        exchange();
         is_modified_ = previousModifiedState;
         std::cerr << "[X] Failed to save the change" << std::endl;
+    }
+    for (auto& [key, value] : changes) {
+        if (value) {
+            SecureMemory::Cleanse(*value);
+        }
+    }
+    return saved;
+}
+
+bool EncryptedDatabase::saveEntries(std::vector<Entry>& entries) {
+    if (!is_loaded_) {
         return false;
     }
-    if (!previous.empty()) {
-        SecureMemory::Cleanse(previous.mapped());
+    Changes changes;
+    std::vector<std::string> ids;
+    bool valid = true;
+    for (const auto& entry : entries) {
+        Entry normalized = entry;
+        valid = entry.id.empty() ? GenerateRecordId(normalized.id)
+                                 : database_json_.isMember(EntryKey(entry.id));
+        valid = valid && NormalizeEntry(normalized) &&
+                (!entry.id.empty() || !database_json_.isMember(EntryKey(normalized.id))) &&
+                changes.emplace(EntryKey(normalized.id), EncodeEntry(normalized)).second;
+        if (!valid) {
+            break;
+        }
+        ids.push_back(normalized.id);
+    }
+    if (!valid) {
+        for (auto& [key, value] : changes) {
+            SecureMemory::Cleanse(*value);
+        }
+        return false;
+    }
+    if (!saveRecords(std::move(changes))) {
+        return false;
+    }
+    for (size_t i = 0; i < entries.size(); ++i) {
+        entries[i].id = ids[i];
     }
     return true;
 }
 
 bool EncryptedDatabase::addEntry(Entry& entry) {
-    Entry added = entry;
-    if (!GenerateRecordId(added.id) || database_json_.isMember(EntryKey(added.id)) ||
-        !storeEntry(added)) {
+    std::vector<Entry> added{entry};
+    added[0].id.clear();
+    if (!saveEntries(added)) {
         return false;
     }
-    entry.id = added.id;
+    entry.id = added[0].id;
     return true;
 }
 
@@ -805,12 +846,13 @@ bool EncryptedDatabase::getEntry(const std::string& id, Entry& entry) const {
 }
 
 bool EncryptedDatabase::updateEntry(const Entry& entry) {
-    return database_json_.isMember(EntryKey(entry.id)) && storeEntry(entry);
+    std::vector<Entry> updated{entry};
+    return !entry.id.empty() && saveEntries(updated);
 }
 
 bool EncryptedDatabase::deleteEntry(const std::string& id) {
     return is_loaded_ && database_json_.isMember(EntryKey(id)) &&
-           saveRecord(EntryKey(id), nullptr);
+           saveRecords({{EntryKey(id), std::nullopt}});
 }
 
 std::vector<EncryptedDatabase::Browser> EncryptedDatabase::listBrowsers() const {
@@ -837,8 +879,7 @@ bool EncryptedDatabase::addBrowser(Browser& browser) {
         database_json_.isMember(BROWSER_KEY_PREFIX + added.id) || !IsValidBrowser(added)) {
         return false;
     }
-    const std::string value = EncodeBrowser(added);
-    if (!saveRecord(BROWSER_KEY_PREFIX + added.id, &value)) {
+    if (!saveRecords({{BROWSER_KEY_PREFIX + added.id, EncodeBrowser(added)}})) {
         return false;
     }
     browser.id = added.id;
@@ -847,7 +888,7 @@ bool EncryptedDatabase::addBrowser(Browser& browser) {
 
 bool EncryptedDatabase::removeBrowser(const std::string& id) {
     return is_loaded_ && database_json_.isMember(BROWSER_KEY_PREFIX + id) &&
-           saveRecord(BROWSER_KEY_PREFIX + id, nullptr);
+           saveRecords({{BROWSER_KEY_PREFIX + id, std::nullopt}});
 }
 
 std::vector<EncryptedDatabase::EntrySummary> EncryptedDatabase::listEntries() const {

@@ -6,6 +6,7 @@
 #include "SecureMemory.h"
 #include "SimpleJson.h"
 #include <map>
+#include <optional>
 #include <sstream>
 
 /**
@@ -90,6 +91,9 @@ public:
     // Replaces the entry with the same id.
     bool updateEntry(const Entry& entry);
     bool deleteEntry(const std::string& id);
+    // Adds the entries without an id and replaces the others, in one write: either all
+    // of them are saved or nothing changes.
+    bool saveEntries(std::vector<Entry>& entries);
 
     // Sorted by title, then by username.
     std::vector<EntrySummary> listEntries() const;
@@ -167,10 +171,10 @@ private:
      */
     bool saveDatabase();
 
-    bool storeEntry(const Entry& entry);
-    // Writes one record, or deletes it if value is null, and saves the database. On
-    // failure the memory is restored.
-    bool saveRecord(const std::string& key, const std::string* value);
+    // New values of records; a record without a value is deleted.
+    using Changes = std::map<std::string, std::optional<std::string>>;
+    // Applies the changes and saves the database. On failure the memory is restored.
+    bool saveRecords(Changes changes);
 
     // Re-encrypt an authenticated older file as PQCDB005 with converted content. The
     // replacement is decrypted and compared before it atomically replaces the file.

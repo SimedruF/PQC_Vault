@@ -1,6 +1,6 @@
 // Runs in the page, isolated from its scripts. Finds login fields and fills them.
-// Nothing here runs by itself: the background calls scan() and fill() after the user chose
-// an account, and icon.js calls findFields().
+// Nothing here runs by itself: the background calls it after the user chose something in the
+// popup; icon.js and capture.js only if the user gave access to every page.
 //
 // The page is not trusted. Form elements expose their fields as properties, so methods of a
 // form are never called directly; anything unexpected throws and nothing is filled.
@@ -16,6 +16,15 @@ globalThis.pqcWalletPage ??= (() => {
   const NEW_WORDS = new Set([
     "new", "newpassword", "confirm", "confirmation", "confirmpassword", "repeat", "retype",
     "verify", "again", "noua", "confirma", "repeta"]);
+
+  // Fields that were once password fields: a page may show the password as plain text.
+  const wasPassword = new WeakSet();
+  const isPassword = (input) => {
+    if (input.type === "password") {
+      wasPassword.add(input);
+    }
+    return wasPassword.has(input);
+  };
 
   const words = (input) =>
     `${input.getAttribute("name") ?? ""} ${input.id}`
@@ -134,6 +143,62 @@ globalThis.pqcWalletPage ??= (() => {
       logins.find((login) => login.username) ?? logins[0] ?? {reason: "new_password"};
   }
 
+  const isUsable = (input) =>
+    !input.matches(":disabled") && !input.readOnly && isVisible(input);
+  const scopeOf = (input) => input.form ?? input.getRootNode();
+  const isCurrent = (input) =>
+    autocomplete(input, "current-password") ||
+    (named(input, CURRENT_WORDS) && !named(input, NEW_WORDS));
+
+  // Returns {passwords}: where a generated password belongs, with its confirmation.
+  function findNewPasswords() {
+    const usable = collect(document, true)
+      .filter((input) => input.type === "password" && isUsable(input));
+    const groups = [...new Set(usable.map(scopeOf))].map((group) => {
+      const own = usable.filter((input) => scopeOf(input) === group);
+      const fresh = own.filter((input) => !isCurrent(input));
+      return own.length === 3 && fresh.length === 3 ? fresh.slice(1) : fresh;
+    }).filter((fresh) => fresh.length === 1 || fresh.length === 2);
+    const passwords = groups.find((fresh) => fresh.includes(document.activeElement)) ??
+      groups.find((fresh) => fresh.some((input) => autocomplete(input, "new-password"))) ??
+      groups.find((fresh) => fresh.length === 2) ?? groups[0];
+    return passwords ? {passwords} : {reason: "no_new_password"};
+  }
+
+  // What the user typed, near this element or in the first form with a password. Of several
+  // passwords, the new one; nothing if that is not clear.
+  function readLogin(near) {
+    const all = collect(document, true);
+    const passwords = all.filter((input) => isPassword(input) && input.value && isVisible(input));
+    const scope = near instanceof HTMLFormElement ? near : near && scopeOf(near);
+    const own = passwords.filter((input) => scopeOf(input) === (scope ?? scopeOf(passwords[0])));
+    const group = own.length > 0 ? scopeOf(own[0]) : scope;
+    const texts = all.filter((input) => input.value && !isPassword(input) &&
+                                        scopeOf(input) === (group ?? document));
+    const visible = texts.filter((input) => TEXT_TYPES.has(input.type) && isVisible(input));
+    const username = (own.length > 0 ? chooseUsername(visible, all, own[0], own.length === 1)
+                                     : visible.find(isUsername)) ??
+      // The second step of a login often keeps the username in a hidden field.
+      (own.length > 0 ? texts.find((input) => autocomplete(input, "username") ||
+        (isUsername(input) && (input.type === "hidden" || TEXT_TYPES.has(input.type))))
+                      : undefined);
+    let password;
+    const fresh = own.filter((input) => !isCurrent(input));
+    if (own.length === 1) {
+      [password] = own;
+    } else if (fresh.length === 1 ||
+               (fresh.length > 1 && fresh.at(-1).value === fresh.at(-2).value)) {
+      password = fresh.at(-1);
+    }
+    return {username: username?.value, password: password?.value};
+  }
+
+  // True while the page still asks for a login.
+  function asksLogin() {
+    return collect(document, true).some((input) =>
+      (isPassword(input) || autocomplete(input, "username")) && isUsable(input));
+  }
+
   // Where the form sends the data, if that is not this website. Scripts of the page can
   // still send it anywhere; that cannot be seen from here.
   function destinationOf(input) {
@@ -187,21 +252,23 @@ globalThis.pqcWalletPage ??= (() => {
     }
   }
 
-  function plan(origin) {
+  function plan(origin, find = findFields) {
     if (!isExpected(origin)) {
       return {reason: "page_changed"};
     }
-    const fields = findFields();
-    const main = fields.password ?? fields.username;
+    const fields = find();
+    const main = fields.passwords?.[0] ?? fields.password ?? fields.username;
     if (!main) {
       return fields;
     }
-    if (![fields.username, fields.password].every((input) => !input || isReachable(input))) {
+    if (![fields.username, fields.password, ...fields.passwords ?? []].every(
+      (input) => !input || isReachable(input))) {
       return {reason: "not_visible"};
     }
     const {destination, insecure} = destinationOf(main);
     return insecure ? {reason: "insecure_form"}
-                    : {...fields, destination, kind: fields.password ? "password" : "username"};
+                    : {...fields, destination, kind: fields.passwords ? "new"
+                                                   : fields.password ? "password" : "username"};
   }
 
   function scan(origin) {
@@ -209,10 +276,17 @@ globalThis.pqcWalletPage ??= (() => {
     return {kind, destination, reason};
   }
 
+  function scanNew(origin) {
+    const {kind, destination, reason, passwords = []} = plan(origin, findNewPasswords);
+    const limits = passwords.map((input) => input.maxLength).filter((limit) => limit >= 0);
+    return {kind, destination, reason, maxLength: limits.length ? Math.min(...limits) : null,
+            username: kind && readLogin(passwords[0]).username};
+  }
+
   // Runs without interruption, except for the event handlers of the page. They may change
   // anything, so the field is checked again after each of them.
   function fill({origin, kind, destination, username, password}) {
-    const found = plan(origin);
+    const found = plan(origin, kind === "new" ? findNewPasswords : findFields);
     if (found.kind !== kind || found.destination !== destination) {
       return found.reason ?? "page_changed";
     }
@@ -232,12 +306,17 @@ globalThis.pqcWalletPage ??= (() => {
     if (found.username && !write(found.username, "text", username)) {
       return "page_changed";
     }
-    if (kind === "password" && !write(found.password, "password", password)) {
+    const passwords = kind === "new" ? found.passwords : kind === "password" ? [found.password]
+                                                                             : [];
+    if (!passwords.every((input) => write(input, "password", password))) {
       return "page_changed";
     }
     return "ok";
   }
 
-  return {findFields, scan, fill};
+  const readTyped = (origin) =>
+    isExpected(origin) ? readLogin(document.activeElement?.form ?? undefined) : {};
+
+  return {findFields, scan, scanNew, fill, readLogin, readTyped, asksLogin, isPassword};
 })();
 undefined;

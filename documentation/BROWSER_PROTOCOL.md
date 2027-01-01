@@ -49,6 +49,7 @@ la o cerere din care `id` nu poate fi citit nu conține `id`.
 | `associate` | `browser`, `code` | `token`, după aprobarea în aplicație |
 | `find-logins` | `token`, `origin` | `logins`: maximum 50 de conturi, fără parole; `truncated` dacă mai există altele |
 | `get-password` | `token`, `origin`, `entry` | `username`, `password`; poate cere aprobare în aplicație |
+| `check-login` | `token`, `origin`, `username`, `password` | `state`: `saved`, `new` sau `changed`; `entry`, dacă există contul |
 | `save-login` | `token`, `origin`, `username`, `password`, `title` (poate fi gol) | `entry`; nu înlocuiește un cont existent |
 | `update-login` | `token`, `origin`, `entry`, `password` | confirmare; cere aprobare în aplicație |
 | `generate-password` | `token`, `length` (8–128), `symbols` (boolean) | `password` |
@@ -60,6 +61,10 @@ Erori: `bad_request`, `unsupported_version`, `locked`, `not_running`,
 `connection_lost`. `not_running` și `connection_lost` sunt trimise numai de bridge;
 `no_password` înseamnă o intrare veche, fără parolă recuperabilă. Mesajele nu conțin
 detalii despre seif.
+
+`check-login` spune numai dacă parola trimisă este cea salvată, ca extensia să nu întrebe
+degeaba. Se aplică limita de 10 parole pe minut, pentru că răspunsul poate confirma o
+parolă ghicită.
 
 Limite: adresă 300 de octeți, utilizator și titlu 1024, parolă 4096, numele browserului 64.
 Caracterele de control sunt refuzate.
@@ -128,15 +133,19 @@ static, un socket Unix, profiluri temporare și fără date reale:
 | Brave 159.1.101.68 `.deb` | merge | `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/`, cale fixă, independentă de `--user-data-dir` |
 | Chromium 159 snap | merge cu adaptări | manifestul, în directorul de profil |
 | Brave 1.101.68 snap | merge cu adaptări | manifestul, în `~/snap/brave/<revizie>/.config/BraveSoftware/...` |
-| Firefox 161.0.1 snap | **neconfirmat** | manifestul din `~/.mozilla/native-messaging-hosts/` este găsit prin portal; pornirea a fost refuzată la cererea de permisiune |
+| Firefox 161.0.1 snap | merge | manifestul din `~/.mozilla/native-messaging-hosts/` este găsit prin portal, care cere permisiunea utilizatorului |
 
 Lanțul real (extensie de test, `pqcwallet-bridge`, PQCWallet cu date sintetice) a fost
 verificat la 1 ianuarie 2027 în Chrome și Brave `.deb`: stare, aprobare, conturi, parolă,
 blocare, aplicație închisă și refuzul unei extensii cu alt identificator.
 
 Extensia a fost verificată la 1 ianuarie 2027 în Chrome 159 și Brave `.deb`, cu lanțul real.
-În Firefox 161 au fost verificate încărcarea, popup-ul și completarea, cu legătura
-simulată.
+În Firefox 161, testele au folosit legătura simulată. Lanțul real a fost încercat manual
+de utilizator, în aceeași zi, și funcționează.
+
+Salvarea și actualizarea au fost verificate în aceeași zi cu lanțul real, în Chrome și
+Brave `.deb`, inclusiv aprobarea înlocuirii. În Firefox 161 au fost verificate numai cu
+legătura simulată.
 
 **Chromium și Brave snap:** accesul la `$XDG_RUNTIME_DIR/pqcwallet` este refuzat. A
 funcționat cu bridge-ul și socketul în `~/snap/<nume>/common/`. Un bridge Python nu
@@ -144,8 +153,8 @@ a pornit în Chromium snap. Suportul ar cere un al doilea socket, deci este amâ
 se recomandă variantele `.deb`.
 
 **Firefox snap:** portalul pornește bridge-ul în afara izolării și întreabă
-utilizatorul o singură dată pentru fiecare bridge. Testul trebuie repetat cu
-permisiunea acceptată.
+utilizatorul o singură dată pentru fiecare bridge. Permisiunea trebuie
+acceptată.
 
 **Cerințe rezultate:** bridge compilat, fără interpretor și fără dependențe de
 biblioteci care pot lipsi din snap.

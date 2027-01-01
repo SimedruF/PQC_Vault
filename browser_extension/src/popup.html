@@ -7,12 +7,35 @@
   <script type="module" src="popup.js"></script>
 </head>
 <body class="popup">
+  <form id="login" class="box" hidden>
+    <h1 id="question"></h1>
+    <p id="login-site" class="muted"></p>
+    <label id="username-row">Username <input id="username" maxlength="1024" required></label>
+    <select id="entry" aria-label="Account" hidden></select>
+    <p id="login-note" class="muted"></p>
+    <div class="actions">
+      <button id="save" class="primary">Save</button>
+      <button id="later" type="button">Not now</button>
+      <button id="never" type="button">Never here</button>
+    </div>
+  </form>
+
   <h1 id="site">PQC Wallet</h1>
   <p id="status" class="muted" role="status">Looking for accounts…</p>
   <div id="accounts"></div>
   <div class="actions">
     <button id="confirm" class="primary" hidden>Fill anyway</button>
-    <button id="options">Connection and options</button>
   </div>
+
+  <details id="more" hidden>
+    <summary>New account or new password</summary>
+    <p><label>Length <input id="length" type="number" min="8" max="128" value="20"></label>
+      <label><input id="symbols" type="checkbox" checked> Symbols</label></p>
+    <div class="actions">
+      <button id="generate">Generate and fill</button>
+      <button id="read">Save what I typed</button>
+    </div>
+  </details>
+  <div class="actions"><button id="options">Connection and options</button></div>
 </body>
 </html>

@@ -19,10 +19,17 @@
   <div class="actions"><button id="connect" class="primary">Connect</button></div>
   <p class="muted">To disconnect, revoke this browser in PQC Wallet, under Settings.</p>
 
-  <h2>Icon in login fields</h2>
-  <label><input type="checkbox" id="icons"> Show an icon that opens the list of accounts</label>
-  <p class="muted">Needs access to every HTTPS page. Without it, the extension sees a page only
-    when you open it from the toolbar or with the shortcut. Reload the pages already open.</p>
+  <h2>In every page</h2>
+  <p><label><input type="checkbox" id="icons"> Show an icon in login fields, which opens the
+    list of accounts</label></p>
+  <p><label><input type="checkbox" id="save"> Offer to save a login after you sign in</label></p>
+  <p class="muted">These need access to every HTTPS page. Without them, the extension sees a page
+    only when you open it from the toolbar or with the shortcut. Reload the pages already
+    open.</p>
+  <div id="never" hidden>
+    <p>Never offer to save on these websites:</p>
+    <ul id="sites"></ul>
+  </div>
 
   <h2>Shortcut</h2>
   <p><span id="shortcut"></span> You can change it in the extension shortcuts of the browser.</p>
