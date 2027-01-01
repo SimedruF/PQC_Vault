@@ -430,6 +430,14 @@ void Settings::KeepWindowInViewport() {
     }
 }
 
+ImVec2 Settings::DialogSize(float width, float height) {
+    constexpr float designFontSize = 16.0f;
+    const float scale = std::max(1.0f, ImGui::GetFontSize() / designFontSize);
+    const ImVec2 available = ImGui::GetMainViewport()->WorkSize;
+    return ImVec2(std::min(width * scale, available.x - Metrics().itemSpacing * 2.0f),
+                  std::min(height * scale, available.y - Metrics().itemSpacing * 2.0f));
+}
+
 float Settings::ButtonWidth(const char* label, float minimumWidth) {
     return std::max(minimumWidth, ImGui::CalcTextSize(label, nullptr, true).x +
                                       Metrics().framePaddingX * 2.0f);
@@ -543,11 +551,13 @@ void Settings::DrawIcon(UiIcon icon, const ImVec4& color, float size,
 }
 
 void Settings::DrawIconAt(UiIcon icon, const ImVec4& color,
-                          const ImVec2& origin, float size) const {
+                          const ImVec2& origin, float size,
+                          ImDrawList* targetDrawList) const {
     const ImVec2 center(origin.x + size * 0.5f, origin.y + size * 0.5f);
     const float scale = size / 20.0f;
     const float thickness = std::max(1.5f, 1.8f * scale);
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    ImDrawList* drawList =
+        targetDrawList != nullptr ? targetDrawList : ImGui::GetWindowDrawList();
     const ImU32 packedColor = ImGui::GetColorU32(color);
 
     switch (icon) {
@@ -661,7 +671,9 @@ void Settings::DialogHeader(UiIcon icon, const char* title, const char* subtitle
     ImGui::BeginGroup();
     ImGui::TextUnformatted(title);
     if (subtitle != nullptr && subtitle[0] != '\0') {
-        ImGui::TextDisabled("%s", subtitle);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", subtitle);
+        ImGui::PopStyleColor();
     }
     ImGui::EndGroup();
     ImGui::Spacing();

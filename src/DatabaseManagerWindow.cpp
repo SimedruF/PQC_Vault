@@ -34,6 +34,8 @@ void SameLineIfFits(const char* nextLabel) {
     }
 }
 
+constexpr double CLIPBOARD_CLEAR_SECONDS = 30.0;
+
 } // namespace
 
 DatabaseManagerWindow::DatabaseManagerWindow(std::shared_ptr<EncryptedDatabase> database)
@@ -60,10 +62,14 @@ DatabaseManagerWindow::DatabaseManagerWindow(std::shared_ptr<EncryptedDatabase> 
 }
 
 DatabaseManagerWindow::~DatabaseManagerWindow() {
+    clearCopiedPassword();
     clearSensitiveUiState();
 }
 
 void DatabaseManagerWindow::render() {
+    if (!copied_password_.empty() && ImGui::GetTime() >= clipboard_clear_time_) {
+        clearCopiedPassword();
+    }
     if (!show_window_) {
         return;
     }
@@ -87,7 +93,7 @@ void DatabaseManagerWindow::render() {
         if (ImGui::BeginMenuBar()) {
             if (ImGui::BeginMenu("Database")) {
                 if (ImGui::MenuItem("Statistics")) {
-                    // Show statistics
+                    show_statistics_popup_ = true;
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Export Backup")) {
@@ -110,17 +116,17 @@ void DatabaseManagerWindow::render() {
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Change Master Password")) {
-                    // Change master password
+                    request_ = Request::ChangeMasterPassword;
                 }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("View")) {
-                ImGui::Checkbox("Show Passwords", &show_passwords_);
+                ImGui::Checkbox("Show Typed Passwords", &show_passwords_);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Help")) {
                 if (ImGui::MenuItem("About")) {
-                    // Show about dialog
+                    request_ = Request::About;
                 }
                 ImGui::EndMenu();
             }
@@ -162,6 +168,7 @@ void DatabaseManagerWindow::render() {
         renderEditUserPopup();
         renderDeleteConfirmation();
         renderBackupPopups();
+        renderStatisticsPopup();
         
     }
     ImGui::End();
@@ -202,11 +209,17 @@ void DatabaseManagerWindow::renderToolbar() {
     
     SameLineIfFits("Generate Password");
     if (ImGui::Button("Generate Password")) {
+        // Opens the new-user form with the generated password already filled in.
+        clearInputFields();
         std::string password = generateRandomPassword(16);
-        strcpy(new_password_, password.c_str());
-        strcpy(confirm_password_, password.c_str());
-        SecureMemory::Cleanse(password);
-        showSuccess("Secure password generated");
+        if (password.empty()) {
+            showError("Failed to generate a password");
+        } else {
+            strcpy(new_password_, password.c_str());
+            strcpy(confirm_password_, password.c_str());
+            SecureMemory::Cleanse(password);
+            show_add_user_popup_ = true;
+        }
     }
 }
 
@@ -233,26 +246,37 @@ void DatabaseManagerWindow::renderUserList() {
     for (const auto& username : filtered_usernames_) {
         bool is_selected = (username == selected_username_);
         if (ImGui::Selectable(username.c_str(), is_selected)) {
-            selected_username_ = username;
-            password_verified_ = false;
-            SecureMemory::Cleanse(verification_password_);
+            selectUser(username);
         }
         
         // Context menu
         if (ImGui::BeginPopupContextItem()) {
             if (ImGui::MenuItem("Edit")) {
-                selected_username_ = username;
-                password_verified_ = false;
-                SecureMemory::Cleanse(verification_password_);
+                selectUser(username);
                 beginEditUser();
             }
             if (ImGui::MenuItem("Delete")) {
-                selected_username_ = username;
+                selectUser(username);
                 show_delete_confirmation_ = true;
             }
             ImGui::EndPopup();
         }
     }
+}
+
+// Timestamps are stored as Unix seconds; anything else (such as "Never") is shown as it is.
+static std::string FormatTimestamp(const std::string& value) {
+    if (value.empty() || value.size() > 11 ||
+        value.find_first_not_of("0123456789") != std::string::npos) {
+        return value;
+    }
+    const std::time_t seconds = static_cast<std::time_t>(std::stoll(value));
+    const std::tm* local = std::localtime(&seconds);
+    char text[32];
+    if (local == nullptr || std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M", local) == 0) {
+        return value;
+    }
+    return text;
 }
 
 void DatabaseManagerWindow::renderUserDetails() {
@@ -270,59 +294,62 @@ void DatabaseManagerWindow::renderUserDetails() {
         ImGui::Text("Email: %s", record.email.c_str());
         ImGui::Text("Website: %s", record.website.c_str());
         
-        if (show_passwords_) {
-            ImGui::Text("Password Hash: %s", record.encrypted_password.c_str());
-            
-            ImGui::TextDisabled("Plaintext passwords are not cached in memory.");
-        } else {
-            ImGui::Text("Password: ********");
-        }
-        
-        ImGui::SameLine();
-        if (ImGui::Button("Show/Hide Password")) {
-            show_passwords_ = !show_passwords_;
-        }
-        
-        ImGui::Text("Salt: %s", record.salt.substr(0, 16).c_str());
-        ImGui::Text("Created: %s", record.created_at.c_str());
-        ImGui::Text("Last Login: %s", record.last_login.c_str());
-        
-        ImGui::Separator();
-        
-        // Password verification section
-        ImGui::Text("Verify Password:");
-        if (ImGui::InputText("Enter Password", verification_password_,
-                             sizeof(verification_password_), ImGuiInputTextFlags_Password)) {
-            password_verified_ = false;
-        }
-        
-        SameLineIfFits("Verify");
-        if (ImGui::Button("Verify")) {
-            SecureMemory::SecureString submittedPassword(verification_password_);
-            SecureMemory::Cleanse(verification_password_);
-            password_verified_ = !submittedPassword.empty() &&
-                database_->verifyCredentials(selected_username_, submittedPassword.get());
-            if (password_verified_) {
-                showSuccess("Password verified successfully!");
+        if (record.hasRecoverablePassword()) {
+            if (reveal_password_) {
+                ImGui::TextUnformatted("Password:");
+                ImGui::SameLine();
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextUnformatted(record.password.c_str());
+                ImGui::PopTextWrapPos();
             } else {
-                showError("Password verification failed!");
+                ImGui::TextUnformatted("Password: ********");
+            }
+            if (ImGui::Button(reveal_password_ ? "Hide Password" : "Show Password")) {
+                reveal_password_ = !reveal_password_;
+            }
+            SameLineIfFits("Copy Password");
+            if (ImGui::Button("Copy Password")) {
+                copyPassword(record.password);
             }
         }
         
-        if (password_verified_) {
-            ImGui::PushStyleColor(ImGuiCol_Text, SuccessColor());
-            ImGui::Text("Password verified; plaintext was discarded.");
-            ImGui::PopStyleColor();
-        }
+        ImGui::Text("Created: %s", FormatTimestamp(record.created_at).c_str());
+        ImGui::Text("Last Login: %s", FormatTimestamp(record.last_login).c_str());
         
         ImGui::Separator();
         
-        if (ImGui::Button("Test Login")) {
-            // Test login functionality
-            showSuccess("Login test functionality would go here");
+        if (!record.hasRecoverablePassword()) {
+            ImGui::TextWrapped("This entry was saved by an older version, which kept only a "
+                               "verifier. Its password cannot be shown. Edit the entry and "
+                               "enter the password again to store it.");
+            ImGui::Text("Verify Password:");
+            if (ImGui::InputText("##verifyPassword", verification_password_,
+                                 sizeof(verification_password_), ImGuiInputTextFlags_Password)) {
+                password_verified_ = false;
+            }
+
+            SameLineIfFits("Verify");
+            if (ImGui::Button("Verify")) {
+                SecureMemory::SecureString submittedPassword(verification_password_);
+                SecureMemory::Cleanse(verification_password_);
+                password_verified_ = !submittedPassword.empty() &&
+                    database_->verifyCredentials(selected_username_, submittedPassword.get());
+                if (password_verified_) {
+                    showSuccess("Password verified successfully!");
+                } else {
+                    showError("Password verification failed!");
+                }
+            }
+
+            if (password_verified_) {
+                ImGui::PushStyleColor(ImGuiCol_Text, SuccessColor());
+                ImGui::TextWrapped("Password verified; plaintext was discarded.");
+                ImGui::PopStyleColor();
+            }
+
+            ImGui::Separator();
         }
         
-        ImGui::SameLine();
         if (ImGui::Button("Update Last Login")) {
             // Update last login time
             auto now = std::chrono::system_clock::now();
@@ -346,6 +373,8 @@ void DatabaseManagerWindow::renderAddUserPopup() {
         show_add_user_popup_ = false; // Reset flag after opening
     }
     
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Add New User", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("Create New User Account");
         ImGui::Separator();
@@ -376,8 +405,9 @@ void DatabaseManagerWindow::renderAddUserPopup() {
         
         if (ImGui::Button("Create User")) {
             if (validateInput(true)) {
-                addNewUser();
-                ImGui::CloseCurrentPopup();
+                if (addNewUser()) {
+                    ImGui::CloseCurrentPopup();
+                }
             }
         }
         
@@ -397,6 +427,8 @@ void DatabaseManagerWindow::renderEditUserPopup() {
         show_edit_user_popup_ = false; // Reset flag after opening
     }
     
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Edit User", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("Edit User: %s", selected_username_.c_str());
         ImGui::Separator();
@@ -442,6 +474,8 @@ void DatabaseManagerWindow::renderDeleteConfirmation() {
         show_delete_confirmation_ = false; // Reset flag after opening
     }
     
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Delete User", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("Are you sure you want to delete user:");
         ImGui::Text("   %s", selected_username_.c_str());
@@ -470,6 +504,8 @@ void DatabaseManagerWindow::renderBackupPopups() {
         ImGui::OpenPopup("Export Encrypted Backup");
         show_export_backup_popup_ = false;
     }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Export Encrypted Backup", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped("The backup key is independent of the master password. "
@@ -539,6 +575,8 @@ void DatabaseManagerWindow::renderBackupPopups() {
         ImGui::OpenPopup("Restore Encrypted Backup");
         show_import_backup_popup_ = false;
     }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Restore Encrypted Backup", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped("Restore replaces the current credential database only after "
@@ -559,7 +597,7 @@ void DatabaseManagerWindow::renderBackupPopups() {
                         &confirm_restore_);
 
         ImGui::Separator();
-        if (ImGui::Button("Authenticate and Restore", ImVec2(190, 0))) {
+        if (ImGui::Button("Authenticate and Restore")) {
             SecureMemory::SecureString submittedKey(backup_password_);
             SecureMemory::Cleanse(backup_password_);
             if (backup_path_[0] == '\0' || submittedKey.empty()) {
@@ -609,27 +647,18 @@ void DatabaseManagerWindow::updateFilteredUsernames() {
     std::sort(filtered_usernames_.begin(), filtered_usernames_.end());
 }
 
-void DatabaseManagerWindow::addNewUser() {
+bool DatabaseManagerWindow::addNewUser() {
     EncryptedDatabase::UserRecord record;
     record.username = new_username_;
     record.email = new_email_;
     record.website = new_website_;
+    record.password = new_password_;
     
-    // Generate salt
-    std::string salt;
-    if (!database_->generateSalt(salt)) {
-        showError("Failed to generate salt");
-        return;
+    EncryptedDatabase::UserRecord existing;
+    if (database_->getUser(record.username, existing)) {
+        showError("A user with this name already exists");
+        return false;
     }
-    record.salt = salt;
-    
-    // Hash password
-    std::string hashed_password;
-    if (!database_->hashPassword(new_password_, salt, hashed_password)) {
-        showError("Failed to hash password");
-        return;
-    }
-    record.encrypted_password = hashed_password;
     
     // Set timestamps
     auto now = std::chrono::system_clock::now();
@@ -643,8 +672,61 @@ void DatabaseManagerWindow::addNewUser() {
         updateFilteredUsernames();
         
         clearInputFields();
-    } else {
-        showError("Failed to create user");
+        return true;
+    }
+    showError("Failed to create user");
+    return false;
+}
+
+void DatabaseManagerWindow::selectUser(const std::string& username) {
+    selected_username_ = username;
+    password_verified_ = false;
+    reveal_password_ = false;
+    SecureMemory::Cleanse(verification_password_);
+}
+
+void DatabaseManagerWindow::copyPassword(const std::string& password) {
+    if (!copied_password_.assign(password)) {
+        showError("Failed to copy the password");
+        return;
+    }
+    ImGui::SetClipboardText(copied_password_.get().c_str());
+    clipboard_clear_time_ = ImGui::GetTime() + CLIPBOARD_CLEAR_SECONDS;
+    showSuccess("Password copied; the clipboard is cleared in 30 seconds");
+}
+
+void DatabaseManagerWindow::clearCopiedPassword() {
+    // Leave the clipboard alone if something else was copied in the meantime.
+    if (!copied_password_.empty() && ImGui::GetCurrentContext() != nullptr) {
+        const char* current = ImGui::GetClipboardText();
+        if (current != nullptr && copied_password_.equals(current)) {
+            ImGui::SetClipboardText("");
+        }
+    }
+    copied_password_.clear();
+}
+
+void DatabaseManagerWindow::renderStatisticsPopup() {
+    if (show_statistics_popup_) {
+        ImGui::OpenPopup("Database Statistics");
+        show_statistics_popup_ = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(Settings::DialogSize(480.0f, 0.0f).x, 0.0f),
+                             ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("Database Statistics", nullptr, ImGuiWindowFlags_NoResize)) {
+        if (ImGui::IsWindowAppearing()) {
+            statistics_ = database_->getStatistics();
+        }
+        for (const auto& [name, value] : statistics_) {
+            ImGui::TextWrapped("%s: %s", name.c_str(), value.c_str());
+        }
+        ImGui::Separator();
+        if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
 }
 
@@ -694,16 +776,10 @@ bool DatabaseManagerWindow::editUser() {
 
     const bool passwordChanged = new_password_[0] != '\0';
     if (passwordChanged) {
-        std::string salt;
-        std::string hash;
-        SecureMemory::SecureString password(new_password_);
-        if (password.empty() || !database_->generateSalt(salt) ||
-            !database_->hashPassword(password.get(), salt, hash)) {
-            showError("Failed to prepare the new password");
-            return false;
-        }
-        record.salt = salt;
-        record.encrypted_password = hash;
+        SecureMemory::Cleanse(record.password);
+        record.password = new_password_;
+        record.salt.clear();
+        record.encrypted_password.clear();
     }
 
     if (!database_->updateUser(selected_username_, record)) {
@@ -711,9 +787,7 @@ bool DatabaseManagerWindow::editUser() {
         return false;
     }
 
-    selected_username_ = newUsername;
-    password_verified_ = false;
-    SecureMemory::Cleanse(verification_password_);
+    selectUser(newUsername);
     clearInputFields();
     updateFilteredUsernames();
     showSuccess(passwordChanged ? "User and password updated" : "User updated");
@@ -752,7 +826,7 @@ bool DatabaseManagerWindow::validateInput(bool password_required) {
     if (!EncryptedDatabase::isStorableField(new_username_) ||
         !EncryptedDatabase::isStorableField(new_email_) ||
         !EncryptedDatabase::isStorableField(new_website_)) {
-        showError("Username, email and website cannot contain \" \\ { or }");
+        showError("Username, email and website cannot contain control characters");
         return false;
     }
     
@@ -818,6 +892,7 @@ void DatabaseManagerWindow::clearSensitiveUiState() {
     SecureMemory::Cleanse(verification_password_);
     clearBackupSensitiveState();
     password_verified_ = false;
+    reveal_password_ = false;
 }
 
 void DatabaseManagerWindow::clearBackupSensitiveState() {

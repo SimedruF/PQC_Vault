@@ -31,6 +31,8 @@ private:
     bool showChangePasswordDialog;
     bool showDatabaseManager;
     bool showAbout = false;
+    bool focusChangePassword = false;
+    bool showPasswordChanged = false;
     
     // Change password dialog state
     char oldPasswordBuffer[256];

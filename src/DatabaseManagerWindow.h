@@ -3,6 +3,7 @@
 
 #include "EncryptedDatabase.h"
 #include <imgui.h>
+#include <map>
 #include <string>
 #include <vector>
 #include <memory>
@@ -48,6 +49,14 @@ public:
      */
     bool isVisible() const { return show_window_; }
 
+    // Actions owned by the main window. Returns and clears the pending request.
+    enum class Request { None, ChangeMasterPassword, About };
+    Request takeRequest() {
+        const Request pending = request_;
+        request_ = Request::None;
+        return pending;
+    }
+
 private:
     std::shared_ptr<EncryptedDatabase> database_;
     bool show_window_;
@@ -74,6 +83,14 @@ private:
     
     // Current user data
     std::string selected_username_;
+    Request request_ = Request::None;
+    bool show_statistics_popup_ = false;
+    std::map<std::string, std::string> statistics_;
+    bool reveal_password_ = false;
+
+    // Last password copied to the clipboard; removed from it after a delay.
+    SecureMemory::SecureString copied_password_;
+    double clipboard_clear_time_ = 0.0;
     bool password_verified_;
     std::vector<std::string> filtered_usernames_;
     
@@ -131,7 +148,7 @@ private:
     /**
      * @brief Add a new user
      */
-    void addNewUser();
+    bool addNewUser();
     
     /**
      * @brief Load the selected user into the form and open the edit dialog
@@ -154,6 +171,10 @@ private:
      */
     void clearInputFields();
     void clearSensitiveUiState();
+    void selectUser(const std::string& username);
+    void renderStatisticsPopup();
+    void copyPassword(const std::string& password);
+    void clearCopiedPassword();
     void clearBackupSensitiveState();
     
     /**

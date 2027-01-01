@@ -127,6 +127,7 @@ int main() {
             
             if (setupWindow.IsSetupComplete()) {
                 needsSetup = false;
+                loginWindow.RefreshUsers();
                 printf("First-time setup completed!\n");
             }
         } else if (!isLoggedIn) {

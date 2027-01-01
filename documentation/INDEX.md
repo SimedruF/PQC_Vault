@@ -19,7 +19,8 @@ This folder contains all documentation for the PQCWallet project, organized by c
 
 ### Core Features
 - **[IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md)** - Overall implementation overview
-- **[USER_FORMAT_V5.md](USER_FORMAT_V5.md)** - Formatul portabil PQCUSR05 și migrarea V1–V4
+- **[USER_FORMAT_V6.md](USER_FORMAT_V6.md)** - Formatul curent PQCUSR06 și migrarea V1–V5
+- **[USER_FORMAT_V5.md](USER_FORMAT_V5.md)** - Formatul istoric PQCUSR05, citit pentru migrare
 - **[PASSWORD_CHANGE_IMPLEMENTATION.md](PASSWORD_CHANGE_IMPLEMENTATION.md)** - Password change functionality
 - **[PASSWORD_EXTRACTION_GUIDE.md](PASSWORD_EXTRACTION_GUIDE.md)** - Password extraction tools
 - **[SECURITY_IMPROVEMENTS.md](SECURITY_IMPROVEMENTS.md)** - Security enhancements and cryptography
@@ -31,7 +32,8 @@ This folder contains all documentation for the PQCWallet project, organized by c
 - **[CUSTOM_ICON_COMPLETE.md](CUSTOM_ICON_COMPLETE.md)** - Custom icon integration
 
 ### File Management
-- **[BACKUP_RESTORE.md](BACKUP_RESTORE.md)** - Formatul PQCBKP01 și fluxul sigur de backup/restore
+- **[BACKUP_RESTORE.md](BACKUP_RESTORE.md)** - Formatul PQCBKP02 și fluxul sigur de backup/restore
+- **[DATABASE_CONTENT_V3.md](DATABASE_CONTENT_V3.md)** - Conținutul bazei de credențiale, parolele recuperabile și migrarea
 - **[PATH_VALIDATION.md](PATH_VALIDATION.md)** - Validarea centralizată și izolarea canonică a căilor
 - **[IMGUI_FILE_DIALOG_GUIDE.md](IMGUI_FILE_DIALOG_GUIDE.md)** - File dialog implementation
 - **[IMGUI_FILE_DIALOG_INTEGRATION_SUMMARY.md](IMGUI_FILE_DIALOG_INTEGRATION_SUMMARY.md)** - Integration details

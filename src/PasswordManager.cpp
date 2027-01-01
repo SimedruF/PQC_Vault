@@ -3,7 +3,9 @@
 #include "CryptoArchive.h"
 #include "EncryptedDatabase.h"
 #include "FormatValidation.h"
+#include "KdfParams.h"
 #include "PathSecurity.h"
+#include "ScryptKdf.h"
 #include "SecureMemory.h"
 #include "TransactionalFileBatch.h"
 #include <oqs/oqs.h>
@@ -25,8 +27,15 @@ namespace {
 constexpr uint64_t MAX_COMPONENT_SIZE = 16ULL * 1024ULL * 1024ULL;
 constexpr uint64_t MAX_USER_FILE_SIZE = 64ULL * 1024ULL * 1024ULL;
 constexpr std::array<uint8_t, 8> USER_V5_MAGIC = {'P', 'Q', 'C', 'U', 'S', 'R', '0', '5'};
-constexpr uint32_t USER_V5_COMPONENT_COUNT = 9;
+constexpr std::array<uint8_t, 8> USER_V6_MAGIC = {'P', 'Q', 'C', 'U', 'S', 'R', '0', '6'};
+constexpr uint32_t USER_COMPONENT_COUNT = 9;
 constexpr size_t USER_V5_FIXED_HEADER_SIZE = 24;
+constexpr size_t USER_V6_FIXED_HEADER_SIZE = 44;
+constexpr size_t GCM_TAG_SIZE = 16;
+constexpr size_t PASSWORD_BLOCK_SIZE = 256;
+// Public HKDF labels, not secret values.
+constexpr char SECRET_KEY_LABEL[] = "PQCWallet/user/v6/ml-kem-secret-key";  // secret-scan: allow
+constexpr char PASSWORD_LABEL[] = "PQCWallet/user/v6/password";  // secret-scan: allow
 
 void Cleanse(std::vector<uint8_t>& data) {
     if (!data.empty()) {
@@ -81,23 +90,37 @@ bool ReadPortableComponent(const std::vector<uint8_t>& input, size_t& offset,
     return true;
 }
 
-bool DecodeV5(const std::vector<uint8_t>& input,
-              PasswordManager::EncryptedPassword& data) {
-    if (input.size() < USER_V5_FIXED_HEADER_SIZE ||
+bool DecodePortable(const std::vector<uint8_t>& input,
+                    PasswordManager::EncryptedPassword& data) {
+    const bool isV6 = input.size() >= USER_V6_MAGIC.size() &&
+                      std::equal(USER_V6_MAGIC.begin(), USER_V6_MAGIC.end(), input.begin());
+    const auto& magic = isV6 ? USER_V6_MAGIC : USER_V5_MAGIC;
+    if (input.size() < (isV6 ? USER_V6_FIXED_HEADER_SIZE : USER_V5_FIXED_HEADER_SIZE) ||
         input.size() > MAX_USER_FILE_SIZE ||
-        !std::equal(USER_V5_MAGIC.begin(), USER_V5_MAGIC.end(), input.begin())) {
+        !std::equal(magic.begin(), magic.end(), input.begin())) {
         return false;
     }
 
-    size_t offset = USER_V5_MAGIC.size();
+    size_t offset = magic.size();
     uint32_t version = 0;
     uint64_t totalSize = 0;
-    uint32_t componentCount = 0;
     if (!ReadUint32(input, offset, version) ||
         !ReadUint64(input, offset, totalSize) ||
-        !ReadUint32(input, offset, componentCount) ||
-        version != 5 || totalSize != input.size() ||
-        componentCount != USER_V5_COMPONENT_COUNT) {
+        version != (isV6 ? 6U : 5U) || totalSize != input.size()) {
+        return false;
+    }
+    if (isV6) {
+        uint32_t kdf = 0;
+        KdfParams::Scrypt scrypt{};
+        if (!ReadUint32(input, offset, kdf) || !ReadUint64(input, offset, scrypt.n) ||
+            !ReadUint32(input, offset, scrypt.r) || !ReadUint32(input, offset, scrypt.p) ||
+            kdf != KdfParams::SCRYPT_ID || scrypt != KdfParams::SCRYPT_CURRENT) {
+            return false;
+        }
+    }
+    uint32_t componentCount = 0;
+    if (!ReadUint32(input, offset, componentCount) ||
+        componentCount != USER_COMPONENT_COUNT) {
         return false;
     }
 
@@ -117,6 +140,92 @@ bool DecodeV5(const std::vector<uint8_t>& input,
     }
     data = std::move(candidate);
     return true;
+}
+
+void AppendComponent(std::vector<uint8_t>& output, const std::vector<uint8_t>& value) {
+    AppendUint64(output, value.size());
+    output.insert(output.end(), value.begin(), value.end());
+}
+
+// Everything that precedes the encrypted fields of a V6 file: the fixed header,
+// salt, nonces, KEM ciphertext and public key. These exact bytes are also the AAD
+// of both AES-GCM operations, so none of them can be replaced separately.
+bool BuildV6Prefix(const PasswordManager::EncryptedPassword& data,
+                   size_t encryptedSecretKeySize, size_t encryptedPasswordSize,
+                   std::vector<uint8_t>& prefix) {
+    const std::array<const std::vector<uint8_t>*, 5> components = {
+        &data.salt, &data.secret_key_nonce, &data.password_nonce,
+        &data.ciphertext, &data.public_key};
+    uint64_t totalSize = USER_V6_FIXED_HEADER_SIZE;
+    for (const size_t size : {components[0]->size(), components[1]->size(),
+                              components[2]->size(), components[3]->size(),
+                              components[4]->size(), encryptedSecretKeySize,
+                              encryptedPasswordSize, GCM_TAG_SIZE, GCM_TAG_SIZE}) {
+        if (size == 0 || size > MAX_COMPONENT_SIZE ||
+            totalSize > MAX_USER_FILE_SIZE - sizeof(uint64_t) - size) {
+            return false;
+        }
+        totalSize += sizeof(uint64_t) + size;
+    }
+
+    prefix.clear();
+    prefix.reserve(static_cast<size_t>(totalSize));
+    prefix.insert(prefix.end(), USER_V6_MAGIC.begin(), USER_V6_MAGIC.end());
+    AppendUint32(prefix, 6);
+    AppendUint64(prefix, totalSize);
+    AppendUint32(prefix, KdfParams::SCRYPT_ID);
+    AppendUint64(prefix, KdfParams::SCRYPT_CURRENT.n);
+    AppendUint32(prefix, KdfParams::SCRYPT_CURRENT.r);
+    AppendUint32(prefix, KdfParams::SCRYPT_CURRENT.p);
+    AppendUint32(prefix, USER_COMPONENT_COUNT);
+    for (const auto* component : components) {
+        AppendComponent(prefix, *component);
+    }
+    return true;
+}
+
+// HKDF-SHA256 with a distinct label for every key purpose.
+bool DeriveSubkey(const std::vector<uint8_t>& inputKey, const std::vector<uint8_t>& salt,
+                  const std::string& label, std::vector<uint8_t>& key) {
+    if (inputKey.empty() || salt.empty()) {
+        return false;
+    }
+    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(
+        EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF, nullptr), EVP_PKEY_CTX_free);
+    key.assign(KdfParams::KEY_SIZE, 0);
+    size_t keySize = key.size();
+    if (!context || EVP_PKEY_derive_init(context.get()) <= 0 ||
+        EVP_PKEY_CTX_set_hkdf_md(context.get(), EVP_sha256()) <= 0 ||
+        EVP_PKEY_CTX_set1_hkdf_salt(context.get(), salt.data(),
+                                    static_cast<int>(salt.size())) <= 0 ||
+        EVP_PKEY_CTX_set1_hkdf_key(context.get(), inputKey.data(),
+                                   static_cast<int>(inputKey.size())) <= 0 ||
+        EVP_PKEY_CTX_add1_hkdf_info(
+            context.get(), reinterpret_cast<const unsigned char*>(label.data()),
+            static_cast<int>(label.size())) <= 0 ||
+        EVP_PKEY_derive(context.get(), key.data(), &keySize) <= 0 ||
+        keySize != key.size()) {
+        Cleanse(key);
+        key.clear();
+        return false;
+    }
+    return true;
+}
+
+// Length-prefixed and zero-padded, so the file does not reveal the exact
+// password length.
+std::vector<uint8_t> PadPassword(const std::string& password) {
+    if (password.empty() || password.size() > MAX_COMPONENT_SIZE - PASSWORD_BLOCK_SIZE) {
+        return {};
+    }
+    const size_t used = sizeof(uint32_t) + password.size();
+    const size_t blocks = (used + PASSWORD_BLOCK_SIZE - 1) / PASSWORD_BLOCK_SIZE;
+    std::vector<uint8_t> block;
+    block.reserve(blocks * PASSWORD_BLOCK_SIZE);
+    AppendUint32(block, static_cast<uint32_t>(password.size()));
+    block.insert(block.end(), password.begin(), password.end());
+    block.resize(blocks * PASSWORD_BLOCK_SIZE, 0);
+    return block;
 }
 
 bool ReadVector(std::ifstream& file, std::vector<uint8_t>& value) {
@@ -181,58 +290,13 @@ std::vector<uint8_t> PasswordManager::GenerateRandomBytes(size_t length) const {
     return bytes;
 }
 
-std::vector<uint8_t> PasswordManager::DeriveKey(const std::string& password, const std::vector<uint8_t>& salt) const {
-    std::vector<uint8_t> key(32); // 256-bit key
-    
-    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_SCRYPT, nullptr);
-    if (!ctx) {
-        Cleanse(key);
-        return {};
-    }
-    
-    if (EVP_PKEY_derive_init(ctx) <= 0) {
-        EVP_PKEY_CTX_free(ctx);
-        Cleanse(key);
-        return {};
-    }
-    
-    if (EVP_PKEY_CTX_set1_pbe_pass(ctx, password.c_str(), password.length()) <= 0) {
-        EVP_PKEY_CTX_free(ctx);
-        Cleanse(key);
-        return {};
-    }
-    
-    if (EVP_PKEY_CTX_set1_scrypt_salt(ctx, salt.data(), salt.size()) <= 0) {
-        EVP_PKEY_CTX_free(ctx);
-        Cleanse(key);
-        return {};
-    }
-    
-    // Scrypt parameters: N=32768, r=8, p=1 (strong parameters)
-    if (EVP_PKEY_CTX_set_scrypt_N(ctx, 32768) <= 0 ||
-        EVP_PKEY_CTX_set_scrypt_r(ctx, 8) <= 0 ||
-        EVP_PKEY_CTX_set_scrypt_p(ctx, 1) <= 0) {
-        EVP_PKEY_CTX_free(ctx);
-        Cleanse(key);
-        return {};
-    }
-    
-    size_t keylen = key.size();
-    if (EVP_PKEY_derive(ctx, key.data(), &keylen) <= 0) {
-        EVP_PKEY_CTX_free(ctx);
-        Cleanse(key);
-        return {};
-    }
-    
-    EVP_PKEY_CTX_free(ctx);
-    return key;
-}
-
 std::vector<uint8_t> PasswordManager::AESEncrypt(const std::vector<uint8_t>& data, const std::vector<uint8_t>& key, 
-                                                 const std::vector<uint8_t>& iv, std::vector<uint8_t>& tag) const {
+                                                 const std::vector<uint8_t>& iv, std::vector<uint8_t>& tag,
+                                                 const std::vector<uint8_t>& aad) const {
     if (data.empty() || key.size() != 32 ||
         (iv.size() != NONCE_SIZE && iv.size() != 16) ||
-        data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        data.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
+        aad.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
         return {};
     }
 
@@ -256,9 +320,15 @@ std::vector<uint8_t> PasswordManager::AESEncrypt(const std::vector<uint8_t>& dat
     }
     
     std::vector<uint8_t> ciphertext(data.size() + EVP_CIPHER_block_size(EVP_aes_256_gcm()));
-    int len;
-    int ciphertext_len;
+    int len = 0;
+    int ciphertext_len = 0;
     
+    if (!aad.empty() &&
+        EVP_EncryptUpdate(ctx, nullptr, &len, aad.data(), static_cast<int>(aad.size())) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        return {};
+    }
+
     if (EVP_EncryptUpdate(ctx, ciphertext.data(), &len, data.data(),
                           static_cast<int>(data.size())) != 1) {
         EVP_CIPHER_CTX_free(ctx);
@@ -284,10 +354,12 @@ std::vector<uint8_t> PasswordManager::AESEncrypt(const std::vector<uint8_t>& dat
 }
 
 std::vector<uint8_t> PasswordManager::AESDecrypt(const std::vector<uint8_t>& data, const std::vector<uint8_t>& key,
-                                                 const std::vector<uint8_t>& iv, const std::vector<uint8_t>& tag) const {
+                                                 const std::vector<uint8_t>& iv, const std::vector<uint8_t>& tag,
+                                                 const std::vector<uint8_t>& aad) const {
     if (data.empty() || key.size() != 32 || tag.size() != TAG_SIZE ||
         (iv.size() != NONCE_SIZE && iv.size() != 16) ||
-        data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        data.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
+        aad.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
         return {};
     }
 
@@ -311,9 +383,15 @@ std::vector<uint8_t> PasswordManager::AESDecrypt(const std::vector<uint8_t>& dat
     }
     
     std::vector<uint8_t> plaintext(data.size());
-    int len;
-    int plaintext_len;
+    int len = 0;
+    int plaintext_len = 0;
     
+    if (!aad.empty() &&
+        EVP_DecryptUpdate(ctx, nullptr, &len, aad.data(), static_cast<int>(aad.size())) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        return {};
+    }
+
     if (EVP_DecryptUpdate(ctx, plaintext.data(), &len, data.data(),
                           static_cast<int>(data.size())) != 1) {
         EVP_CIPHER_CTX_free(ctx);
@@ -368,49 +446,47 @@ bool PasswordManager::BuildEncryptedPassword(const std::string& password,
         return false;
     }
 
-    std::vector<uint8_t> derivedKey = DeriveKey(password, candidate.salt);
-    SecureMemory::ScopedCleanse derivedKeyGuard(derivedKey);
-    if (derivedKey.empty()) {
+    std::vector<uint8_t> masterKey;
+    SecureMemory::ScopedCleanse masterKeyGuard(masterKey);
+    std::vector<uint8_t> secretKeyKey;
+    SecureMemory::ScopedCleanse secretKeyKeyGuard(secretKeyKey);
+    if (!ScryptKdf::DeriveKey(password, candidate.salt, KdfParams::SCRYPT_CURRENT, masterKey) ||
+        !DeriveSubkey(masterKey, candidate.salt, SECRET_KEY_LABEL, secretKeyKey)) {
         return false;
     }
 
     candidate.public_key.resize(kem->length_public_key);
     std::vector<uint8_t> secretKey(kem->length_secret_key);
     SecureMemory::ScopedCleanse secretKeyGuard(secretKey);
-    if (OQS_KEM_keypair(kem.get(), candidate.public_key.data(), secretKey.data()) != OQS_SUCCESS) {
-        Cleanse(derivedKey);
-        Cleanse(secretKey);
+    candidate.ciphertext.resize(kem->length_ciphertext);
+    std::vector<uint8_t> sharedSecret(kem->length_shared_secret);
+    SecureMemory::ScopedCleanse sharedSecretGuard(sharedSecret);
+    if (OQS_KEM_keypair(kem.get(), candidate.public_key.data(), secretKey.data()) != OQS_SUCCESS ||
+        OQS_KEM_encaps(kem.get(), candidate.ciphertext.data(), sharedSecret.data(),
+                       candidate.public_key.data()) != OQS_SUCCESS) {
+        return false;
+    }
+
+    // KEM shared secret -> HKDF -> AES-256-GCM.
+    std::vector<uint8_t> passwordKey;
+    SecureMemory::ScopedCleanse passwordKeyGuard(passwordKey);
+    std::vector<uint8_t> paddedPassword = PadPassword(password);
+    SecureMemory::ScopedCleanse paddedPasswordGuard(paddedPassword);
+    std::vector<uint8_t> aad;
+    if (paddedPassword.empty() ||
+        !DeriveSubkey(sharedSecret, candidate.salt, PASSWORD_LABEL, passwordKey) ||
+        !BuildV6Prefix(candidate, secretKey.size(), paddedPassword.size(), aad)) {
         return false;
     }
 
     candidate.encrypted_secret_key =
-        AESEncrypt(secretKey, derivedKey, candidate.secret_key_nonce,
-                   candidate.secret_key_auth_tag);
-    Cleanse(secretKey);
-    if (candidate.encrypted_secret_key.empty()) {
-        Cleanse(derivedKey);
-        return false;
-    }
-
-    candidate.ciphertext.resize(kem->length_ciphertext);
-    std::vector<uint8_t> sharedSecret(kem->length_shared_secret);
-    SecureMemory::ScopedCleanse sharedSecretGuard(sharedSecret);
-    if (OQS_KEM_encaps(kem.get(), candidate.ciphertext.data(), sharedSecret.data(),
-                       candidate.public_key.data()) != OQS_SUCCESS) {
-        Cleanse(derivedKey);
-        Cleanse(sharedSecret);
-        return false;
-    }
-
-    std::vector<uint8_t> xorEncrypted = XOREncrypt(password, sharedSecret);
-    SecureMemory::ScopedCleanse xorEncryptedGuard(xorEncrypted);
+        AESEncrypt(secretKey, secretKeyKey, candidate.secret_key_nonce,
+                   candidate.secret_key_auth_tag, aad);
     candidate.encrypted_password =
-        AESEncrypt(xorEncrypted, derivedKey, candidate.password_nonce,
-                   candidate.password_auth_tag);
-    Cleanse(derivedKey);
-    Cleanse(sharedSecret);
-    Cleanse(xorEncrypted);
-    if (candidate.encrypted_password.empty()) {
+        AESEncrypt(paddedPassword, passwordKey, candidate.password_nonce,
+                   candidate.password_auth_tag, aad);
+    if (candidate.encrypted_secret_key.size() != secretKey.size() ||
+        candidate.encrypted_password.size() != paddedPassword.size()) {
         return false;
     }
 
@@ -429,46 +505,66 @@ bool PasswordManager::ValidateEncryptedPassword(const EncryptedPassword& data,
         return false;
     }
 
-    std::vector<uint8_t> derivedKey = DeriveKey(password, data.salt);
-    SecureMemory::ScopedCleanse derivedKeyGuard(derivedKey);
-    std::vector<uint8_t> secretKey = AESDecrypt(data.encrypted_secret_key, derivedKey,
-                                                data.secret_key_nonce,
-                                                data.secret_key_auth_tag);
-    SecureMemory::ScopedCleanse secretKeyGuard(secretKey);
-    if (derivedKey.empty() || secretKey.empty()) {
-        return false;
-    }
-
     std::unique_ptr<OQS_KEM, decltype(&OQS_KEM_free)> kem(
         OQS_KEM_new(OQS_KEM_alg_ml_kem_768), OQS_KEM_free);
+    std::vector<uint8_t> aad;
     if (!kem || data.ciphertext.size() != kem->length_ciphertext ||
         data.public_key.size() != kem->length_public_key ||
-        secretKey.size() != kem->length_secret_key) {
+        data.encrypted_secret_key.size() != kem->length_secret_key ||
+        !BuildV6Prefix(data, data.encrypted_secret_key.size(),
+                       data.encrypted_password.size(), aad)) {
         return false;
     }
 
+    std::vector<uint8_t> masterKey;
+    SecureMemory::ScopedCleanse masterKeyGuard(masterKey);
+    std::vector<uint8_t> secretKeyKey;
+    SecureMemory::ScopedCleanse secretKeyKeyGuard(secretKeyKey);
+    if (!ScryptKdf::DeriveKey(password, data.salt, KdfParams::SCRYPT_CURRENT, masterKey) ||
+        !DeriveSubkey(masterKey, data.salt, SECRET_KEY_LABEL, secretKeyKey)) {
+        return false;
+    }
+    std::vector<uint8_t> secretKey = AESDecrypt(data.encrypted_secret_key, secretKeyKey,
+                                                data.secret_key_nonce,
+                                                data.secret_key_auth_tag, aad);
+    SecureMemory::ScopedCleanse secretKeyGuard(secretKey);
+    if (secretKey.size() != kem->length_secret_key) {
+        return false;
+    }
+
+    // ML-KEM decapsulation does not report a bad ciphertext; AES-GCM does.
     std::vector<uint8_t> sharedSecret(kem->length_shared_secret);
     SecureMemory::ScopedCleanse sharedSecretGuard(sharedSecret);
+    std::vector<uint8_t> passwordKey;
+    SecureMemory::ScopedCleanse passwordKeyGuard(passwordKey);
     if (OQS_KEM_decaps(kem.get(), sharedSecret.data(), data.ciphertext.data(),
-                       secretKey.data()) != OQS_SUCCESS) {
+                       secretKey.data()) != OQS_SUCCESS ||
+        !DeriveSubkey(sharedSecret, data.salt, PASSWORD_LABEL, passwordKey)) {
         return false;
     }
 
-    std::vector<uint8_t> protectedPassword =
-        AESDecrypt(data.encrypted_password, derivedKey, data.password_nonce,
-                   data.password_auth_tag);
-    SecureMemory::ScopedCleanse protectedPasswordGuard(protectedPassword);
-    if (protectedPassword.size() != password.size()) {
+    std::vector<uint8_t> storedPassword =
+        AESDecrypt(data.encrypted_password, passwordKey, data.password_nonce,
+                   data.password_auth_tag, aad);
+    SecureMemory::ScopedCleanse storedPasswordGuard(storedPassword);
+    std::vector<uint8_t> expectedPassword = PadPassword(password);
+    SecureMemory::ScopedCleanse expectedPasswordGuard(expectedPassword);
+    return !expectedPassword.empty() && storedPassword.size() == expectedPassword.size() &&
+           CRYPTO_memcmp(storedPassword.data(), expectedPassword.data(),
+                         expectedPassword.size()) == 0;
+}
+
+bool PasswordManager::MigrateUserFile(const std::string& username,
+                                      const std::string& password) const {
+    EncryptedPassword migratedData;
+    if (!BuildEncryptedPassword(password, migratedData) ||
+        !ValidateEncryptedPassword(migratedData, password) ||
+        !SaveEncryptedData(username, migratedData)) {
+        std::cerr << "Warning: authentication succeeded but migration to v6 failed" << std::endl;
         return false;
     }
-
-    uint8_t difference = 0;
-    for (size_t i = 0; i < protectedPassword.size(); ++i) {
-        const uint8_t recovered =
-            protectedPassword[i] ^ sharedSecret[i % sharedSecret.size()];
-        difference |= recovered ^ static_cast<uint8_t>(password[i]);
-    }
-    return difference == 0;
+    std::cout << "Migrated user file to v6 (scrypt N=131072, ML-KEM-768)" << std::endl;
+    return true;
 }
 
 bool PasswordManager::CreateUser(const std::string& username, const std::string& password) {
@@ -523,22 +619,26 @@ bool PasswordManager::VerifyPassword(const std::string& username, const std::str
         return false;
     }
     
-    if (encData.version != CURRENT_VERSION &&
+    if (encData.version == CURRENT_VERSION) {
+        const bool valid = ValidateEncryptedPassword(encData, password);
+        if (valid) {
+            std::cout << "Password verified successfully for user: " << username << std::endl;
+        } else {
+            std::cerr << "Authentication failed: wrong password or modified user file"
+                      << std::endl;
+        }
+        return valid;
+    }
+
+    // Everything below reads older formats and migrates them after authentication.
+    if (encData.version != PORTABLE_V5_VERSION &&
         encData.version != ML_KEM_VERSION &&
         encData.version != AES_GCM_VERSION &&
         encData.version != PREVIOUS_VERSION) {
         std::cout << "Attempting to verify password with legacy format..." << std::endl;
         const bool legacyMatch = VerifyPasswordLegacy(username, password);
         if (legacyMatch) {
-            EncryptedPassword migratedData;
-            if (BuildEncryptedPassword(password, migratedData) &&
-                SaveEncryptedData(username, migratedData)) {
-                std::cout << "Migrated v1 Kyber user file to portable v5 with ML-KEM-768"
-                          << std::endl;
-            } else {
-                std::cerr << "Warning: authentication succeeded but v1 migration failed"
-                          << std::endl;
-            }
+            MigrateUserFile(username, password);
         }
         return legacyMatch;
     }
@@ -551,7 +651,7 @@ bool PasswordManager::VerifyPassword(const std::string& username, const std::str
         return false;
     }
 
-    if ((encData.version == CURRENT_VERSION || encData.version == ML_KEM_VERSION ||
+    if ((encData.version == PORTABLE_V5_VERSION || encData.version == ML_KEM_VERSION ||
          encData.version == AES_GCM_VERSION) &&
         (encData.secret_key_nonce.size() != NONCE_SIZE ||
          encData.password_nonce.size() != NONCE_SIZE ||
@@ -560,9 +660,9 @@ bool PasswordManager::VerifyPassword(const std::string& username, const std::str
         return false;
     }
 
-    std::vector<uint8_t> derivedKey = DeriveKey(password, encData.salt);
+    std::vector<uint8_t> derivedKey;
     SecureMemory::ScopedCleanse derivedKeyGuard(derivedKey);
-    if (derivedKey.empty()) {
+    if (!ScryptKdf::DeriveKey(password, encData.salt, KdfParams::SCRYPT_LEGACY, derivedKey)) {
         std::cerr << "Failed to derive key" << std::endl;
         return false;
     }
@@ -578,7 +678,7 @@ bool PasswordManager::VerifyPassword(const std::string& username, const std::str
     }
 
     const char* kemAlgorithm =
-        (encData.version == CURRENT_VERSION || encData.version == ML_KEM_VERSION)
+        (encData.version == PORTABLE_V5_VERSION || encData.version == ML_KEM_VERSION)
         ? OQS_KEM_alg_ml_kem_768
         : OQS_KEM_alg_kyber_768;
     std::unique_ptr<OQS_KEM, decltype(&OQS_KEM_free)> kem(
@@ -636,17 +736,7 @@ bool PasswordManager::VerifyPassword(const std::string& username, const std::str
 
     if (match) {
         std::cout << "Password verified successfully for user: " << username << std::endl;
-        if (encData.version != CURRENT_VERSION) {
-            EncryptedPassword migratedData;
-            if (BuildEncryptedPassword(password, migratedData) &&
-                SaveEncryptedData(username, migratedData)) {
-                std::cout << "Migrated user file to portable v5 with ML-KEM-768"
-                          << std::endl;
-            } else {
-                std::cerr << "Warning: authentication succeeded but ML-KEM migration failed"
-                          << std::endl;
-            }
-        }
+        MigrateUserFile(username, password);
     } else {
         std::cerr << "Password verification failed for user: " << username << std::endl;
     }
@@ -769,14 +859,6 @@ std::vector<std::string> PasswordManager::GetUsernames() const {
     return usernames;
 }
 
-std::vector<uint8_t> PasswordManager::XOREncrypt(const std::string& data, const std::vector<uint8_t>& key) const {
-    std::vector<uint8_t> result(data.size());
-    for (size_t i = 0; i < data.size(); ++i) {
-        result[i] = static_cast<uint8_t>(data[i]) ^ key[i % key.size()];
-    }
-    return result;
-}
-
 bool PasswordManager::SaveEncryptedData(const std::string& username, const EncryptedPassword& data) const {
     std::vector<uint8_t> encoded;
     if (!EncodeEncryptedData(data, encoded)) {
@@ -802,42 +884,19 @@ bool PasswordManager::EncodeEncryptedData(const EncryptedPassword& data,
         data.secret_key_nonce == data.password_nonce ||
         data.secret_key_auth_tag.size() != TAG_SIZE ||
         data.password_auth_tag.size() != TAG_SIZE) {
-        std::cerr << "Refusing to save invalid v5 encrypted user data" << std::endl;
+        std::cerr << "Refusing to save invalid v6 encrypted user data" << std::endl;
         return false;
     }
 
-    const std::array<const std::vector<uint8_t>*, USER_V5_COMPONENT_COUNT> components = {
-        &data.salt,
-        &data.secret_key_nonce,
-        &data.password_nonce,
-        &data.ciphertext,
-        &data.public_key,
-        &data.encrypted_secret_key,
-        &data.encrypted_password,
-        &data.secret_key_auth_tag,
-        &data.password_auth_tag
-    };
-    uint64_t totalSize = USER_V5_FIXED_HEADER_SIZE;
-    for (const auto* component : components) {
-        if (component == nullptr || component->empty() ||
-            component->size() > MAX_COMPONENT_SIZE ||
-            totalSize > MAX_USER_FILE_SIZE - sizeof(uint64_t) - component->size()) {
-            return false;
-        }
-        totalSize += sizeof(uint64_t) + component->size();
+    if (!BuildV6Prefix(data, data.encrypted_secret_key.size(),
+                       data.encrypted_password.size(), encoded)) {
+        return false;
     }
-
-    encoded.clear();
-    encoded.reserve(static_cast<size_t>(totalSize));
-    encoded.insert(encoded.end(), USER_V5_MAGIC.begin(), USER_V5_MAGIC.end());
-    AppendUint32(encoded, CURRENT_VERSION);
-    AppendUint64(encoded, totalSize);
-    AppendUint32(encoded, USER_V5_COMPONENT_COUNT);
-    for (const auto* component : components) {
-        AppendUint64(encoded, component->size());
-        encoded.insert(encoded.end(), component->begin(), component->end());
-    }
-    return encoded.size() == totalSize;
+    AppendComponent(encoded, data.encrypted_secret_key);
+    AppendComponent(encoded, data.encrypted_password);
+    AppendComponent(encoded, data.secret_key_auth_tag);
+    AppendComponent(encoded, data.password_auth_tag);
+    return true;
 }
 
 PasswordManager::EncryptedPassword PasswordManager::LoadEncryptedData(const std::string& username) const {
@@ -871,8 +930,9 @@ PasswordManager::EncryptedPassword PasswordManager::LoadEncryptedData(const std:
     if (!FormatValidation::ValidateUserFile(encoded.data(), encoded.size(), &format)) {
         return {};
     }
-    if (format == FormatValidation::UserFormat::V5) {
-        return DecodeV5(encoded, data) ? data : EncryptedPassword{};
+    if (format == FormatValidation::UserFormat::V6 ||
+        format == FormatValidation::UserFormat::V5) {
+        return DecodePortable(encoded, data) ? data : EncryptedPassword{};
     }
 
     file.clear();
@@ -1008,7 +1068,7 @@ bool PasswordManager::ChangeMasterPassword(const std::string& username,
     const std::vector<std::string> userArchives = CryptoArchive::FindUserArchives(username);
     for (const std::string& archiveName : userArchives) {
         CryptoArchive archive(username, archiveName);
-        if (!archive.LoadArchive(oldPassword)) {
+        if (!archive.LoadArchive(oldPassword, false)) {
             std::cout << "Failed to authenticate archive " << archiveName << std::endl;
             return false;
         }

@@ -1,6 +1,9 @@
 # Formatul portabil al fișierelor utilizatorilor V5
 
-Fișierele noi din users/ folosesc formatul V5. Toate numerele din V5 sunt
+> Format istoric, citit numai pentru migrare. Fișierele noi folosesc
+> [V6](USER_FORMAT_V6.md).
+
+Toate numerele din V5 sunt
 unsigned și codificate big-endian, independent de arhitectura procesorului și
 de dimensiunea tipului size_t.
 
@@ -62,9 +65,9 @@ Citirea V1–V4 rămâne disponibilă:
 
 - V1–V3 folosesc Kyber și formatele native istorice;
 - V4 folosește ML-KEM-768, dar versiunea și lungimile sunt native-endian;
-- V5 este singurul format produs de codul curent.
+- V5 este citit numai pentru migrarea la V6.
 
-Un fișier vechi este migrat numai după verificarea completă a parolei. V5 este
+Un fișier vechi este migrat numai după verificarea completă a parolei. V6 este
 construit în memorie și publicat prin AtomicFile::Write(). Dacă publicarea
 eșuează, autentificarea poate continua, dar fișierul vechi rămâne identic și
 migrarea va fi reîncercată la o autentificare ulterioară. O parolă greșită sau
@@ -74,12 +77,10 @@ un fișier invalid nu declanșează nicio scriere.
 
 Testul password_manager_gcm verifică acum:
 
-- crearea și autentificarea V5;
-- antetul, lungimea totală și nonce-urile independente;
+- citirea V5 și migrarea lui la V6;
 - compatibilitatea V1, V2, V3 și V4;
 - migrarea V4 întreruptă și reluarea ei ulterioară;
 - absența migrării după o parolă greșită;
 - fișiere trunchiate, lungimi malițioase, lungime totală inconsistentă și date
-  suplimentare la final;
-- păstrarea V5 după schimbarea tranzacțională a parolei.
+  suplimentare la final.
 

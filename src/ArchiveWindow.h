@@ -75,6 +75,7 @@ private:
     std::string m_filePendingRemoval;
     std::string m_addFileError;
     std::string m_extractFileError;
+    std::string m_extractReplacePath;  // Existing file whose replacement was offered
    // PreviewType m_previewType;  // Tipul de previzualizare curent
     std::vector<uint8_t> m_textPreviewData;  // Date pentru previzualizare text
     std::vector<uint8_t> m_imagePreviewData; // Date pentru previzualizare imagine

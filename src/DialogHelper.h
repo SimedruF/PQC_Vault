@@ -62,7 +62,7 @@ ImVec2 dialogPos = DialogHelper::GetStandardDialogPosition();
 if (ImGuiFileDialog::Instance()->Display("DialogId", 
                                       DialogHelper::GetRecommendedDialogFlags(), 
                                       dialogSize, 
-                                      dialogPos)) {
+                                      dialogSize)) {
     // Process the result...
     ImGuiFileDialog::Instance()->Close();
 }

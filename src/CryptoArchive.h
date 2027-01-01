@@ -35,8 +35,10 @@ public:
     // Initialize archive for user
     bool InitializeArchive(const std::string& password);
     
-    // Load existing archive
-    bool LoadArchive(const std::string& password);
+    // Load existing archive. After successful authentication a PQCENC02 file is
+    // rewritten as PQCENC03 unless migrate is false; a failed migration keeps the
+    // old file and does not fail the load.
+    bool LoadArchive(const std::string& password, bool migrate = true);
 
     // Reload using the credential already retained by this archive instance.
     bool ReloadArchive();
@@ -53,8 +55,10 @@ public:
     // Add file to archive
     bool AddFile(const std::string& filePath, const std::string& name = "");
     
-    // Extract file from archive
-    bool ExtractFile(const std::string& name, const std::string& outputPath);
+    // Extract file from archive. An existing destination is kept unless overwrite
+    // is set; destinationExists reports that this was the reason for the failure.
+    bool ExtractFile(const std::string& name, const std::string& outputPath,
+                     bool overwrite = false, bool* destinationExists = nullptr);
     
     // Remove file from archive
     bool RemoveFile(const std::string& name);
@@ -126,9 +130,15 @@ private:
     
     // Decrypt archive data
     std::vector<uint8_t> DecryptArchiveData(const std::string& password,
-                                            bool* legacyFormat = nullptr,
+                                            bool* needsMigration = nullptr,
                                             std::string* diskRevision = nullptr) const;
     
+    bool ReadArchive(const std::string& password, bool& needsMigration);
+
+    // Encrypt and atomically write the archive, optionally decrypting and
+    // comparing the new container before it replaces the current file.
+    bool PersistArchive(bool verifyBeforeWrite);
+
     // Serialize archive to binary
     std::vector<uint8_t> SerializeArchive() const;
 

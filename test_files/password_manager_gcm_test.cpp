@@ -37,7 +37,7 @@ std::vector<uint8_t> ReadAll(const std::filesystem::path& path) {
 
 uint32_t ReadVersion(const std::filesystem::path& path) {
     const auto data = ReadAll(path);
-    const std::array<uint8_t, 8> magic = {'P', 'Q', 'C', 'U', 'S', 'R', '0', '5'};
+    const std::array<uint8_t, 7> magic = {'P', 'Q', 'C', 'U', 'S', 'R', '0'};
     if (data.size() >= 12 && std::equal(magic.begin(), magic.end(), data.begin())) {
         uint32_t version = 0;
         for (size_t i = 8; i < 12; ++i) {
@@ -53,9 +53,9 @@ uint32_t ReadVersion(const std::filesystem::path& path) {
     return version;
 }
 
-bool HasV5Magic(const std::filesystem::path& path) {
+bool HasV6Magic(const std::filesystem::path& path) {
     const auto data = ReadAll(path);
-    const std::array<uint8_t, 8> magic = {'P', 'Q', 'C', 'U', 'S', 'R', '0', '5'};
+    const std::array<uint8_t, 8> magic = {'P', 'Q', 'C', 'U', 'S', 'R', '0', '6'};
     return data.size() >= magic.size() &&
            std::equal(magic.begin(), magic.end(), data.begin());
 }
@@ -71,15 +71,16 @@ uint64_t ReadBigEndian64(const std::vector<uint8_t>& data, size_t offset) {
     return value;
 }
 
-bool ReadV5Nonces(const std::filesystem::path& path,
+bool ReadV6Nonces(const std::filesystem::path& path,
                   std::vector<uint8_t>& secretKeyNonce,
                   std::vector<uint8_t>& passwordNonce) {
     const auto data = ReadAll(path);
-    if (!HasV5Magic(path) || data.size() < 24 || ReadVersion(path) != 5 ||
+    if (!HasV6Magic(path) || data.size() < 44 || ReadVersion(path) != 6 ||
+        ReadBigEndian64(data, 24) != 131072 ||
         ReadBigEndian64(data, 12) != data.size()) {
         return false;
     }
-    size_t offset = 24;
+    size_t offset = 44;
     auto readComponent = [&](std::vector<uint8_t>& value) {
         const uint64_t size = ReadBigEndian64(data, offset);
         offset += 8;
@@ -327,6 +328,33 @@ bool WriteModernKemUser(const std::filesystem::path& path,
            WriteModernVector(file, passwordTag);
 }
 
+// Re-encode the native-endian V4 fixture in the portable V5 container.
+bool WriteV5User(const std::filesystem::path& path, const std::string& password) {
+    if (!WriteModernKemUser(path, password, OQS_KEM_alg_ml_kem_768, 4)) {
+        return false;
+    }
+    const auto native = ReadAll(path);
+    std::vector<uint8_t> output = {'P', 'Q', 'C', 'U', 'S', 'R', '0', '5'};
+    const auto append = [&](uint64_t value, int bytes) {
+        for (int shift = (bytes - 1) * 8; shift >= 0; shift -= 8) {
+            output.push_back(static_cast<uint8_t>(value >> shift));
+        }
+    };
+    append(5, 4);
+    append(native.size() - 4 + 24, 8);
+    append(9, 4);
+    for (size_t offset = 4; offset < native.size();) {
+        uint64_t size = 0;
+        std::memcpy(&size, native.data() + offset, sizeof(size));
+        offset += sizeof(size);
+        append(size, 8);
+        output.insert(output.end(), native.begin() + static_cast<std::ptrdiff_t>(offset),
+                      native.begin() + static_cast<std::ptrdiff_t>(offset + size));
+        offset += static_cast<size_t>(size);
+    }
+    return WriteAll(path, output);
+}
+
 bool WriteV3KyberUser(const std::filesystem::path& path, const std::string& password) {
     return WriteModernKemUser(path, password, OQS_KEM_alg_kyber_768, 3);
 }
@@ -372,27 +400,83 @@ int main() {
         const std::string password = "correct horse battery staple";
         success &= Expect(OQS_KEM_alg_is_enabled(OQS_KEM_alg_ml_kem_768) == 1,
                           "ML-KEM-768 is available");
-        success &= Expect(manager.CreateUser("alice", password), "create v5 ML-KEM user");
+        success &= Expect(manager.CreateUser("alice", password), "create v6 ML-KEM user");
         const fs::path alicePath = testRoot / "users/alice.enc";
-        success &= Expect(HasV5Magic(alicePath) && ReadVersion(alicePath) == 5,
-                          "write portable ML-KEM user format v5");
+        success &= Expect(HasV6Magic(alicePath) && ReadVersion(alicePath) == 6,
+                          "write portable ML-KEM user format v6");
 
         std::vector<uint8_t> secretKeyNonce;
         std::vector<uint8_t> passwordNonce;
-        success &= Expect(ReadV5Nonces(alicePath, secretKeyNonce, passwordNonce),
-                          "read big-endian v5 header and nonce fields");
+        success &= Expect(ReadV6Nonces(alicePath, secretKeyNonce, passwordNonce),
+                          "read big-endian v6 header and nonce fields");
         success &= Expect(secretKeyNonce.size() == 12 && passwordNonce.size() == 12 &&
                           secretKeyNonce != passwordNonce,
                           "use independent 96-bit GCM nonces");
-        success &= Expect(manager.VerifyPassword("alice", password), "verify correct v5 password");
+        success &= Expect(manager.VerifyPassword("alice", password), "verify correct v6 password");
         success &= Expect(!manager.VerifyPassword("alice", "wrong password"),
-                          "reject wrong v5 password");
+                          "reject wrong v6 password");
 
         success &= Expect(manager.CreateUser("tampered", password), "create tamper fixture");
         const fs::path tamperedPath = testRoot / "users/tampered.enc";
         success &= Expect(TamperLastByte(tamperedPath), "modify password authentication tag");
         success &= Expect(!manager.VerifyPassword("tampered", password),
-                          "reject modified v5 authentication tag");
+                          "reject modified v6 authentication tag");
+
+        // Every byte before the encrypted fields is authenticated: header, salt,
+        // nonces, KEM ciphertext and public key.
+        const auto aliceBytes = ReadAll(alicePath);
+        const fs::path modifiedPath = testRoot / "users/modified.enc";
+        const size_t saltOffset = 44 + 8;
+        const size_t kemOffset = saltOffset + 32 + 8 + 12 + 8 + 12 + 8;
+        const size_t publicKeyOffset = kemOffset + 1088 + 8;
+        const size_t secretKeyOffset = publicKeyOffset + 1184 + 8;
+        const size_t passwordOffset = secretKeyOffset + 2400 + 8;
+        for (const size_t offset : {size_t{11}, size_t{23}, size_t{29}, size_t{35}, size_t{39},
+                                    saltOffset, saltOffset + 40, saltOffset + 60, kemOffset,
+                                    publicKeyOffset, secretKeyOffset, passwordOffset}) {
+            auto modified = aliceBytes;
+            modified.at(offset) ^= 0x01;
+            success &= Expect(WriteAll(modifiedPath, modified) &&
+                              !manager.VerifyPassword("modified", password),
+                              "reject v6 file modified at offset " + std::to_string(offset));
+        }
+        auto relabeled = aliceBytes;
+        relabeled[7] = '5';
+        relabeled[11] = 5;
+        success &= Expect(WriteAll(modifiedPath, relabeled) &&
+                          !manager.VerifyPassword("modified", password),
+                          "reject v6 file relabeled as v5");
+        fs::remove(modifiedPath);
+
+        success &= Expect(manager.CreateUser("short", "a") &&
+                          fs::file_size(testRoot / "users/short.enc") == aliceBytes.size(),
+                          "file size does not reveal the password length");
+        const std::string longPassword(1000, 'p');
+        success &= Expect(manager.CreateUser("long", longPassword) &&
+                          manager.VerifyPassword("long", longPassword) &&
+                          !manager.VerifyPassword("long", longPassword + "p") &&
+                          !manager.VerifyPassword("long", longPassword.substr(1)),
+                          "support passwords longer than one padding block");
+
+        const fs::path v5Path = testRoot / "users/v5_mlkem.enc";
+        success &= Expect(WriteV5User(v5Path, password) && ReadVersion(v5Path) == 5,
+                          "create v5 fixture");
+        const auto v5Bytes = ReadAll(v5Path);
+        success &= Expect(!manager.VerifyPassword("v5_mlkem", "wrong password") &&
+                          ReadAll(v5Path) == v5Bytes,
+                          "wrong password does not migrate v5");
+        AtomicFile::Testing::FailNextWriteBeforeReplace();
+        success &= Expect(manager.VerifyPassword("v5_mlkem", password) &&
+                          ReadAll(v5Path) == v5Bytes,
+                          "interrupted migration authenticates and preserves v5");
+        success &= Expect(manager.VerifyPassword("v5_mlkem", password) && HasV6Magic(v5Path) &&
+                          ReadVersion(v5Path) == 6,
+                          "migrate v5 to v6 after authentication");
+        const auto migratedBytes = ReadAll(v5Path);
+        success &= Expect(manager.VerifyPassword("v5_mlkem", password) &&
+                          !manager.VerifyPassword("v5_mlkem", "wrong password") &&
+                          ReadAll(v5Path) == migratedBytes,
+                          "migrated v6 file verifies and is not rewritten again");
 
         const fs::path v4Path = testRoot / "users/v4_mlkem.enc";
         success &= Expect(WriteV4MlKemUser(v4Path, password),
@@ -408,9 +492,9 @@ int main() {
         success &= Expect(ReadAll(v4Path) == v4BeforeWrongPassword,
                           "interrupted migration preserves v4 byte-for-byte");
         success &= Expect(manager.VerifyPassword("v4_mlkem", password),
-                          "authenticate and migrate v4 to v5");
-        success &= Expect(HasV5Magic(v4Path) && ReadVersion(v4Path) == 5,
-                          "publish v4 to v5 migration only after authentication");
+                          "authenticate and migrate v4 to v6");
+        success &= Expect(HasV6Magic(v4Path) && ReadVersion(v4Path) == 6,
+                          "publish v4 to v6 migration only after authentication");
 
         const fs::path v3Path = testRoot / "users/v3_kyber.enc";
         success &= Expect(WriteV3KyberUser(v3Path, password),
@@ -422,10 +506,10 @@ int main() {
                           "do not migrate v3 Kyber after failed authentication");
         success &= Expect(manager.VerifyPassword("v3_kyber", password),
                           "verify correct v3 Kyber password");
-        success &= Expect(HasV5Magic(v3Path) && ReadVersion(v3Path) == 5,
-                          "migrate v3 Kyber user to portable v5 ML-KEM");
+        success &= Expect(HasV6Magic(v3Path) && ReadVersion(v3Path) == 6,
+                          "migrate v3 Kyber user to portable v6 ML-KEM");
         success &= Expect(manager.VerifyPassword("v3_kyber", password),
-                          "verify migrated v5 ML-KEM user");
+                          "verify migrated v6 ML-KEM user");
 
         const fs::path legacyPath = testRoot / "users/legacy.enc";
         success &= Expect(WriteV2User(legacyPath, password), "create v2 compatibility fixture");
@@ -436,13 +520,13 @@ int main() {
                           "do not migrate v2 after failed authentication");
         success &= Expect(manager.VerifyPassword("legacy", password),
                           "verify correct v2 password");
-        success &= Expect(HasV5Magic(legacyPath) && ReadVersion(legacyPath) == 5,
-                          "migrate v2 user file to v5 ML-KEM after authentication");
+        success &= Expect(HasV6Magic(legacyPath) && ReadVersion(legacyPath) == 6,
+                          "migrate v2 user file to v6 ML-KEM after authentication");
         success &= Expect(manager.VerifyPassword("legacy", password),
                           "verify v2 fixture after ML-KEM migration");
         secretKeyNonce.clear();
         passwordNonce.clear();
-        success &= Expect(ReadV5Nonces(legacyPath, secretKeyNonce, passwordNonce) &&
+        success &= Expect(ReadV6Nonces(legacyPath, secretKeyNonce, passwordNonce) &&
                           secretKeyNonce != passwordNonce,
                           "migrated file uses independent nonces");
 
@@ -456,54 +540,54 @@ int main() {
                           "do not migrate v1 Kyber after failed authentication");
         success &= Expect(manager.VerifyPassword("v1_kyber", password),
                           "verify correct v1 Kyber password");
-        success &= Expect(HasV5Magic(v1Path) && ReadVersion(v1Path) == 5,
-                          "migrate v1 Kyber user to portable v5 ML-KEM");
+        success &= Expect(HasV6Magic(v1Path) && ReadVersion(v1Path) == 6,
+                          "migrate v1 Kyber user to portable v6 ML-KEM");
         success &= Expect(manager.VerifyPassword("v1_kyber", password),
                           "verify v1 fixture after ML-KEM migration");
 
         success &= Expect(manager.CreateUser("truncated", password),
-                          "create truncated v5 fixture");
+                          "create truncated v6 fixture");
         const fs::path truncatedPath = testRoot / "users/truncated.enc";
         auto truncatedData = ReadAll(truncatedPath);
         truncatedData.resize(truncatedData.size() / 2);
-        success &= Expect(WriteAll(truncatedPath, truncatedData), "truncate v5 file");
+        success &= Expect(WriteAll(truncatedPath, truncatedData), "truncate v6 file");
         success &= Expect(!manager.VerifyPassword("truncated", password),
-                          "reject truncated v5 file");
+                          "reject truncated v6 file");
 
         success &= Expect(manager.CreateUser("oversized", password),
-                          "create malicious-length v5 fixture");
+                          "create malicious-length v6 fixture");
         const fs::path oversizedPath = testRoot / "users/oversized.enc";
         auto oversizedData = ReadAll(oversizedPath);
-        for (size_t i = 24; i < 32; ++i) {
+        for (size_t i = 44; i < 52; ++i) {
             oversizedData[i] = 0xff;
         }
         success &= Expect(WriteAll(oversizedPath, oversizedData),
                           "inject oversized component length");
         const auto oversizedBeforeVerify = ReadAll(oversizedPath);
         success &= Expect(!manager.VerifyPassword("oversized", password),
-                          "reject malicious v5 component length");
+                          "reject malicious v6 component length");
         success &= Expect(ReadAll(oversizedPath) == oversizedBeforeVerify,
-                          "malicious v5 input is never rewritten");
+                          "malicious v6 input is never rewritten");
 
         success &= Expect(manager.CreateUser("trailing", password),
-                          "create trailing-data v5 fixture");
+                          "create trailing-data v6 fixture");
         const fs::path trailingPath = testRoot / "users/trailing.enc";
         auto trailingData = ReadAll(trailingPath);
         trailingData.push_back(0x00);
         success &= Expect(WriteAll(trailingPath, trailingData),
-                          "append unexpected byte to v5 file");
+                          "append unexpected byte to v6 file");
         success &= Expect(!manager.VerifyPassword("trailing", password),
-                          "reject data after declared v5 total length");
+                          "reject data after declared v6 total length");
 
         success &= Expect(manager.CreateUser("bad_total", password),
-                          "create total-length v5 fixture");
+                          "create total-length v6 fixture");
         const fs::path badTotalPath = testRoot / "users/bad_total.enc";
         auto badTotalData = ReadAll(badTotalPath);
         badTotalData[19] ^= 0x01;
         success &= Expect(WriteAll(badTotalPath, badTotalData),
-                          "corrupt declared v5 total length");
+                          "corrupt declared v6 total length");
         success &= Expect(!manager.VerifyPassword("bad_total", password),
-                          "reject inconsistent v5 total length");
+                          "reject inconsistent v6 total length");
 
         const std::string newPassword = "new correct horse battery staple";
         const std::vector<uint8_t> aliceBeforeInterruptedChange = ReadAll(alicePath);
@@ -518,9 +602,9 @@ int main() {
                           "new password is not partially published");
 
         success &= Expect(manager.ChangeMasterPassword("alice", password, newPassword),
-                          "change master password using portable v5 ML-KEM format");
-        success &= Expect(HasV5Magic(alicePath) && ReadVersion(alicePath) == 5,
-                          "retain v5 format after password change");
+                          "change master password using portable v6 ML-KEM format");
+        success &= Expect(HasV6Magic(alicePath) && ReadVersion(alicePath) == 6,
+                          "retain v6 format after password change");
         success &= Expect(!manager.VerifyPassword("alice", password),
                           "reject old password after change");
         success &= Expect(manager.VerifyPassword("alice", newPassword),

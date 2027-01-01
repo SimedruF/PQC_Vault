@@ -1,5 +1,6 @@
 #include "AtomicFile.h"
 #include "EncryptedDatabase.h"
+#include "legacy_container_fixture.h"
 
 #include <algorithm>
 #include <chrono>
@@ -82,8 +83,8 @@ int main() {
                           "export authenticated backup");
         const std::vector<uint8_t> validBackup = ReadAll(backupPath);
         success &= Expect(validBackup.size() > 8 &&
-                          std::string(validBackup.begin(), validBackup.begin() + 8) == "PQCBKP01",
-                          "write PQCBKP01 magic and versioned container");
+                          std::string(validBackup.begin(), validBackup.begin() + 8) == "PQCBKP02",
+                          "write PQCBKP02 magic and versioned container");
         success &= Expect(!ContainsText(validBackup, alice.email) &&
                           !ContainsText(validBackup, alice.encrypted_password),
                           "backup does not expose database fields in plaintext");
@@ -147,6 +148,45 @@ int main() {
         success &= Expect(reopened.getUser("alice", reopenedAlice) &&
                           reopenedAlice.website == alice.website,
                           "restored database survives encrypted round-trip");
+
+        auto special = MakeRecord("special");
+        special.password = "p\"{\\}";
+        success &= Expect(reopened.addUser(special) &&
+                          reopened.exportBackup(backupPath.string(), recoveryKey) &&
+                          reopened.deleteUser("special") &&
+                          reopened.importBackup(backupPath.string(), recoveryKey) &&
+                          reopened.getUser("special", reopenedAlice) &&
+                          reopenedAlice.password == special.password,
+                          "backup keeps recoverable passwords with special characters");
+
+        // Backups made before the scrypt change must stay restorable.
+        SimpleJSON root;
+        root["version"] = "2.0";
+        root["created_at"] = "100";
+        root["algorithm"] = "scrypt/AES-256-GCM";
+        root["user_bob"] = bob.toJson().toJsonString();
+        SimpleJSON envelope;
+        envelope["backup_version"] = "1";
+        envelope["created_at"] = "100";
+        envelope["database_payload"] = root.toJsonString();
+        const std::string envelopeText = envelope.toJsonString();
+        const fs::path v1Path = testRoot / "v1.pqcbak";
+        success &= Expect(LegacyFixture::WriteContainer(
+                              v1Path, "PQCBKP01", 1, recoveryKey,
+                              std::vector<uint8_t>(envelopeText.begin(), envelopeText.end())),
+                          "create PQCBKP01 fixture");
+        const auto v1Bytes = ReadAll(v1Path);
+        const auto databaseBeforeV1 = ReadAll(databasePath);
+        success &= Expect(!reopened.importBackup(v1Path.string(), "wrong recovery key") &&
+                          ReadAll(databasePath) == databaseBeforeV1,
+                          "reject wrong PQCBKP01 password");
+        EncryptedDatabase::UserRecord v1Record;
+        success &= Expect(reopened.importBackup(v1Path.string(), recoveryKey) &&
+                          reopened.getUser("bob", v1Record) && v1Record.email == bob.email,
+                          "restore PQCBKP01 backup");
+        success &= Expect(ReadAll(v1Path) == v1Bytes &&
+                          LegacyFixture::Magic(databasePath) == "PQCDB003",
+                          "restore writes the current database format and keeps the backup file");
     } catch (const std::exception& error) {
         std::cerr << "FAILED with exception: " << error.what() << std::endl;
         success = false;

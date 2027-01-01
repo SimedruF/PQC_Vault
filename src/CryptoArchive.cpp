@@ -1,7 +1,9 @@
 #include "CryptoArchive.h"
 #include "AtomicFile.h"
 #include "FormatValidation.h"
+#include "KdfParams.h"
 #include "PathSecurity.h"
+#include "ScryptKdf.h"
 #include <iostream>
 #include <fstream>
 #include <filesystem>
@@ -34,16 +36,21 @@
 
 namespace {
 
-constexpr std::array<uint8_t, 8> SECURE_ARCHIVE_MAGIC = {'P', 'Q', 'C', 'E', 'N', 'C', '0', '2'};
+// Identity of an authenticated archive: the magic, version and KDF parameters
+// always change together.
+struct ArchiveFormat {
+    std::array<uint8_t, 8> magic;
+    uint32_t version;
+    KdfParams::Scrypt scrypt;
+};
+
+constexpr ArchiveFormat ARCHIVE_V2 = {
+    {'P', 'Q', 'C', 'E', 'N', 'C', '0', '2'}, 2, KdfParams::SCRYPT_LEGACY};
+constexpr ArchiveFormat ARCHIVE_V3 = {
+    {'P', 'Q', 'C', 'E', 'N', 'C', '0', '3'}, 3, KdfParams::SCRYPT_CURRENT};
 constexpr std::array<uint8_t, 8> LEGACY_ARCHIVE_MAGIC = {'P', 'Q', 'C', 'E', 'N', 'C', '0', '1'};
-constexpr uint32_t ARCHIVE_FORMAT_VERSION = 2;
-constexpr uint32_t KDF_SCRYPT = 1;
-constexpr uint64_t SCRYPT_N = 32768;
-constexpr uint32_t SCRYPT_R = 8;
-constexpr uint32_t SCRYPT_P = 1;
-constexpr uint64_t SCRYPT_MAX_MEMORY = 128ULL * 1024ULL * 1024ULL;
-constexpr size_t KEY_SIZE = 32;
-constexpr size_t SALT_SIZE = 32;
+constexpr size_t KEY_SIZE = KdfParams::KEY_SIZE;
+constexpr size_t SALT_SIZE = KdfParams::SALT_SIZE;
 constexpr size_t NONCE_SIZE = 12;
 constexpr size_t TAG_SIZE = 16;
 constexpr size_t SECURE_FIXED_HEADER_SIZE = 52;
@@ -291,25 +298,9 @@ std::string FormatFileModificationTime(const std::filesystem::path& path) {
     return formatted.str();
 }
 
-bool DeriveScryptKey(const std::string& password,
-                     const std::vector<uint8_t>& salt,
-                     uint64_t n,
-                     uint64_t r,
-                     uint64_t p,
-                     std::vector<uint8_t>& key) {
-    if (password.empty() || salt.size() != SALT_SIZE || n != SCRYPT_N ||
-        r != SCRYPT_R || p != SCRYPT_P) {
-        return false;
-    }
-
-    key.assign(KEY_SIZE, 0);
-    if (EVP_PBE_scrypt(password.data(), password.size(), salt.data(), salt.size(),
-                       n, r, p, SCRYPT_MAX_MEMORY, key.data(), key.size()) != 1) {
-        Cleanse(key);
-        key.clear();
-        return false;
-    }
-    return true;
+bool HasMagic(const std::vector<uint8_t>& input, const ArchiveFormat& format) {
+    return input.size() >= format.magic.size() &&
+           std::equal(format.magic.begin(), format.magic.end(), input.begin());
 }
 
 std::vector<uint8_t> DeriveLegacyKey(const std::string& password) {
@@ -431,12 +422,12 @@ std::vector<uint8_t> BuildSecureHeader(uint64_t ciphertextSize,
                                        const std::vector<uint8_t>& nonce) {
     std::vector<uint8_t> header;
     header.reserve(SECURE_FIXED_HEADER_SIZE + salt.size() + nonce.size());
-    header.insert(header.end(), SECURE_ARCHIVE_MAGIC.begin(), SECURE_ARCHIVE_MAGIC.end());
-    AppendUint32(header, ARCHIVE_FORMAT_VERSION);
-    AppendUint32(header, KDF_SCRYPT);
-    AppendUint64(header, SCRYPT_N);
-    AppendUint32(header, SCRYPT_R);
-    AppendUint32(header, SCRYPT_P);
+    header.insert(header.end(), ARCHIVE_V3.magic.begin(), ARCHIVE_V3.magic.end());
+    AppendUint32(header, ARCHIVE_V3.version);
+    AppendUint32(header, KdfParams::SCRYPT_ID);
+    AppendUint64(header, ARCHIVE_V3.scrypt.n);
+    AppendUint32(header, ARCHIVE_V3.scrypt.r);
+    AppendUint32(header, ARCHIVE_V3.scrypt.p);
     AppendUint32(header, static_cast<uint32_t>(salt.size()));
     AppendUint32(header, static_cast<uint32_t>(nonce.size()));
     AppendUint32(header, static_cast<uint32_t>(TAG_SIZE));
@@ -449,28 +440,26 @@ std::vector<uint8_t> BuildSecureHeader(uint64_t ciphertextSize,
 bool DecryptSecureArchiveBytes(const std::vector<uint8_t>& archiveData,
                                const std::string& password,
                                std::vector<uint8_t>& plaintext) {
+    const ArchiveFormat& format = HasMagic(archiveData, ARCHIVE_V2) ? ARCHIVE_V2 : ARCHIVE_V3;
     if (password.empty() ||
         archiveData.size() < SECURE_FIXED_HEADER_SIZE + SALT_SIZE + NONCE_SIZE + TAG_SIZE ||
-        !std::equal(SECURE_ARCHIVE_MAGIC.begin(), SECURE_ARCHIVE_MAGIC.end(),
-                    archiveData.begin())) {
+        !HasMagic(archiveData, format)) {
         return false;
     }
 
-    size_t offset = SECURE_ARCHIVE_MAGIC.size();
+    size_t offset = format.magic.size();
     uint32_t version = 0;
     uint32_t kdf = 0;
-    uint64_t n = 0;
-    uint32_t r = 0;
-    uint32_t p = 0;
+    KdfParams::Scrypt scrypt{};
     uint32_t saltSize = 0;
     uint32_t nonceSize = 0;
     uint32_t tagSize = 0;
     uint64_t ciphertextSize = 0;
     if (!ReadUint32(archiveData, offset, version) ||
         !ReadUint32(archiveData, offset, kdf) ||
-        !ReadUint64(archiveData, offset, n) ||
-        !ReadUint32(archiveData, offset, r) ||
-        !ReadUint32(archiveData, offset, p) ||
+        !ReadUint64(archiveData, offset, scrypt.n) ||
+        !ReadUint32(archiveData, offset, scrypt.r) ||
+        !ReadUint32(archiveData, offset, scrypt.p) ||
         !ReadUint32(archiveData, offset, saltSize) ||
         !ReadUint32(archiveData, offset, nonceSize) ||
         !ReadUint32(archiveData, offset, tagSize) ||
@@ -478,8 +467,8 @@ bool DecryptSecureArchiveBytes(const std::vector<uint8_t>& archiveData,
         return false;
     }
 
-    if (version != ARCHIVE_FORMAT_VERSION || kdf != KDF_SCRYPT ||
-        n != SCRYPT_N || r != SCRYPT_R || p != SCRYPT_P ||
+    if (version != format.version || kdf != KdfParams::SCRYPT_ID ||
+        scrypt != format.scrypt ||
         saltSize != SALT_SIZE || nonceSize != NONCE_SIZE || tagSize != TAG_SIZE ||
         ciphertextSize == 0 ||
         ciphertextSize > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
@@ -511,7 +500,7 @@ bool DecryptSecureArchiveBytes(const std::vector<uint8_t>& archiveData,
 
     std::vector<uint8_t> key;
     SecureMemory::ScopedCleanse keyGuard(key);
-    if (!DeriveScryptKey(password, salt, n, r, p, key)) {
+    if (!ScryptKdf::DeriveKey(password, salt, format.scrypt, key)) {
         return false;
     }
     const bool authenticated =
@@ -567,7 +556,25 @@ bool CryptoArchive::InitializeArchive(const std::string& password) {
     return saved;
 }
 
-bool CryptoArchive::LoadArchive(const std::string& password) {
+bool CryptoArchive::LoadArchive(const std::string& password, bool migrate) {
+    bool needsMigration = false;
+    if (!ReadArchive(password, needsMigration)) {
+        return false;
+    }
+    // ReadArchive has released the archive lock, which PersistArchive takes again.
+    if (migrate && needsMigration) {
+        if (PersistArchive(true)) {
+            std::cout << "Migrated archive from PQCENC02 to PQCENC03" << std::endl;
+        } else {
+            // The authenticated old file is intact and the next load retries.
+            std::cerr << "Warning: archive loaded, but its migration to PQCENC03 failed"
+                      << std::endl;
+        }
+    }
+    return true;
+}
+
+bool CryptoArchive::ReadArchive(const std::string& password, bool& needsMigration) {
     std::cout << "\n---------- LOAD ARCHIVE ----------" << std::endl;
     std::cout << "Loading archive for user: " << m_username << std::endl;
     std::cout << "Archive path: " << m_archivePath << std::endl;
@@ -600,7 +607,7 @@ bool CryptoArchive::LoadArchive(const std::string& password) {
         std::cout << "Decrypting archive data..." << std::endl;
         std::string loadedRevision;
         std::vector<uint8_t> decryptedData =
-            DecryptArchiveData(password, nullptr, &loadedRevision);
+            DecryptArchiveData(password, &needsMigration, &loadedRevision);
         SecureMemory::ScopedCleanse decryptedDataGuard(decryptedData);
         if (decryptedData.empty()) {
             std::cout << "Failed to decrypt archive for user: " << m_username << std::endl;
@@ -658,6 +665,10 @@ bool CryptoArchive::LoadArchive(const std::string& password) {
 }
 
 bool CryptoArchive::SaveArchive() {
+    return PersistArchive(false);
+}
+
+bool CryptoArchive::PersistArchive(bool verifyBeforeWrite) {
     if (!m_identityValid || !m_isLoaded) {
         std::cerr << "Cannot save an archive that is not loaded" << std::endl;
         return false;
@@ -683,6 +694,17 @@ bool CryptoArchive::SaveArchive() {
         if (!BuildEncryptedArchive(m_password.get(), encryptedArchive)) {
             return false;
         }
+        if (verifyBeforeWrite) {
+            std::vector<uint8_t> expected = SerializeArchive();
+            SecureMemory::ScopedCleanse expectedGuard(expected);
+            std::vector<uint8_t> verified;
+            SecureMemory::ScopedCleanse verifiedGuard(verified);
+            if (!DecryptSecureArchiveBytes(encryptedArchive, m_password.get(), verified) ||
+                verified != expected) {
+                std::cerr << "Re-encrypted archive failed verification" << std::endl;
+                return false;
+            }
+        }
         const std::string newRevision = CalculateFileHash(encryptedArchive);
         if (newRevision.empty()) {
             return false;
@@ -695,7 +717,7 @@ bool CryptoArchive::SaveArchive() {
         m_diskRevision = newRevision;
         m_hasDiskRevision = true;
 
-        std::cout << "Archive saved as PQCENC02 (scrypt + AES-256-GCM): "
+        std::cout << "Archive saved as PQCENC03 (scrypt + AES-256-GCM): "
                   << m_archivePath << std::endl;
         return true;
     } catch (const std::exception& e) {
@@ -734,7 +756,7 @@ bool CryptoArchive::BuildEncryptedArchive(const std::string& password,
 
     std::vector<uint8_t> key;
     SecureMemory::ScopedCleanse keyGuard(key);
-    if (!DeriveScryptKey(password, salt, SCRYPT_N, SCRYPT_R, SCRYPT_P, key)) {
+    if (!ScryptKdf::DeriveKey(password, salt, ARCHIVE_V3.scrypt, key)) {
         return false;
     }
 
@@ -893,7 +915,11 @@ bool CryptoArchive::AddFile(const std::string& filePath, const std::string& name
     }
 }
 
-bool CryptoArchive::ExtractFile(const std::string& name, const std::string& outputPath) {
+bool CryptoArchive::ExtractFile(const std::string& name, const std::string& outputPath,
+                                bool overwrite, bool* destinationExists) {
+    if (destinationExists != nullptr) {
+        *destinationExists = false;
+    }
     std::cout << "\n---------- EXTRACT FILE ----------" << std::endl;
     std::cout << "Extracting file: '" << name << "' to path: '" << outputPath << "'" << std::endl;
     
@@ -950,6 +976,13 @@ bool CryptoArchive::ExtractFile(const std::string& name, const std::string& outp
         if (!PathSecurity::ResolveExtractionPath(outputPath, foundEntry->name,
                                                  finalPath, &validationError)) {
             std::cout << "Unsafe extraction path: " << validationError << std::endl;
+            return false;
+        }
+        if (!overwrite && std::filesystem::exists(std::filesystem::symlink_status(finalPath))) {
+            std::cout << "Destination already exists; not replacing it" << std::endl;
+            if (destinationExists != nullptr) {
+                *destinationExists = true;
+            }
             return false;
         }
         
@@ -1150,10 +1183,10 @@ bool CryptoArchive::VerifyIntegrity() const {
 }
 
 std::vector<uint8_t> CryptoArchive::DecryptArchiveData(const std::string& password,
-                                                       bool* legacyFormat,
+                                                       bool* needsMigration,
                                                        std::string* diskRevision) const {
-    if (legacyFormat) {
-        *legacyFormat = false;
+    if (needsMigration) {
+        *needsMigration = false;
     }
     if (diskRevision) {
         diskRevision->clear();
@@ -1202,13 +1235,14 @@ std::vector<uint8_t> CryptoArchive::DecryptArchiveData(const std::string& passwo
             }
         }
 
-        if (archiveData.size() >= SECURE_ARCHIVE_MAGIC.size() &&
-            std::equal(SECURE_ARCHIVE_MAGIC.begin(), SECURE_ARCHIVE_MAGIC.end(),
-                       archiveData.begin())) {
+        if (HasMagic(archiveData, ARCHIVE_V3) || HasMagic(archiveData, ARCHIVE_V2)) {
             std::vector<uint8_t> plaintext;
             if (!DecryptSecureArchiveBytes(archiveData, password, plaintext)) {
                 std::cerr << "Archive authentication failed: wrong password or modified data" << std::endl;
                 return {};
+            }
+            if (needsMigration) {
+                *needsMigration = HasMagic(archiveData, ARCHIVE_V2);
             }
             return plaintext;
         }
@@ -1239,10 +1273,7 @@ std::vector<uint8_t> CryptoArchive::DecryptArchiveData(const std::string& passwo
                 plaintext[i] = archiveData[16 + i] ^ key[i % key.size()];
             }
             Cleanse(key);
-            if (legacyFormat) {
-                *legacyFormat = true;
-            }
-            std::cout << "Loaded legacy PQCENC01 archive; the next save will migrate it to PQCENC02"
+            std::cout << "Loaded legacy PQCENC01 archive; the next save will migrate it to PQCENC03"
                       << std::endl;
             return plaintext;
         }

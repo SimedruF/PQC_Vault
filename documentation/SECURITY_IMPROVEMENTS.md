@@ -1,8 +1,8 @@
 # Îmbunătățiri de Securitate PQC Wallet - Versiunea 2.0
 
 > Notă istorică: secțiunile până la „Starea curentă” descriu trecerea de la V1 la
-> V2 și nu implementarea de azi. Aplicația scrie formatul V5 cu ML-KEM-768 și
-> nonce-uri AES-GCM independente; V1–V4 sunt păstrate numai pentru autentificare
+> V2 și nu implementarea de azi. Aplicația scrie formatul V6 cu ML-KEM-768 și
+> nonce-uri AES-GCM independente; V1–V5 sunt păstrate numai pentru autentificare
 > și migrare automată. Vezi `USER_FORMAT_V5.md`.
 
 ## Problema identificată
@@ -115,7 +115,7 @@ drwx------  2 simedruf simedruf 4096 Jul 13 11:45 .
 
 ## Migrarea utilizatorilor existenți
 
-Migrarea la V5 este automată, după o autentificare reușită, prin scriere
+Migrarea la V6 este automată, după o autentificare reușită, prin scriere
 atomică. Nu este necesar un instrument separat.
 
 ## Recomandări suplimentare
@@ -138,17 +138,24 @@ atomică. Nu este necesar un instrument separat.
 
 | Componentă | Format | Construcție |
 |---|---|---|
-| Cont utilizator | V5, `PQCUSR05` | scrypt → AES-256-GCM, plus ML-KEM-768 |
-| Arhive | `PQCENC02` | scrypt → AES-256-GCM |
-| Bază de date | `PQCDB002` | scrypt → AES-256-GCM |
-| Backup | `PQCBKP01` | scrypt → AES-256-GCM |
+| Cont utilizator | V6, `PQCUSR06` | scrypt + HKDF → AES-256-GCM; ML-KEM-768 + HKDF → AES-256-GCM |
+| Arhive | `PQCENC03` | scrypt → AES-256-GCM |
+| Bază de date | `PQCDB003` | scrypt → AES-256-GCM |
+| Backup | `PQCBKP02` | scrypt → AES-256-GCM |
+
+`PQCENC02` și `PQCDB002` sunt citite și rescrise automat în formatul nou după
+autentificare: noul container este decriptat și comparat înainte să îl
+înlocuiască atomic pe cel vechi. `PQCBKP01` rămâne restaurabil, dar fișierul de
+backup nu este modificat. `PQCENC01` nu are autentificare, deci migrează numai la
+următoarea salvare. Versiunile vechi ale aplicației nu pot citi formatele noi.
 
 Arhivele, baza de date și backup-urile **nu** folosesc ML-KEM sau Kyber. Sunt
 protejate simetric, cu o cheie derivată din parolă.
 
 ### Parametri
 
-- scrypt: N=32768, r=8, p=1, aproximativ 32 MiB memorie, cheie de 256 biți;
+- scrypt: N=131072, r=8, p=1, aproximativ 128 MiB memorie, cheie de 256 biți;
+  formatele vechi folosesc N=32768 și sunt numai citite;
 - AES-256-GCM: nonce de 96 biți, tag de 128 biți;
 - ML-KEM-768 (FIPS 203, categoria 3): cheie publică 1184 octeți, cheie secretă
   2400, ciphertext 1088.

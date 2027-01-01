@@ -15,6 +15,9 @@ public:
     void ResetLoginAttempt() { loginAttempted = false; }
     bool IsLoginSuccessful() const { return loginSuccessful; }
     void ResetLoginStatus();
+
+    // Reload the account list and preselect the account when there is only one.
+    void RefreshUsers();
     
 private:
     char usernameBuffer[256];

@@ -5,8 +5,7 @@
 #include <cstring>
 
 LoginWindow::LoginWindow() : loginAttempted(false), loginSuccessful(false), showPassword(false), selectedUser(-1) {
-    ClearBuffers();
-    LoadAvailableUsers();
+    RefreshUsers();
 }
 
 LoginWindow::~LoginWindow() {
@@ -134,6 +133,16 @@ void LoginWindow::Draw() {
 void LoginWindow::LoadAvailableUsers() {
     PasswordManager pm;
     availableUsers = pm.GetUsernames();
+}
+
+void LoginWindow::RefreshUsers() {
+    ClearBuffers();
+    selectedUser = -1;
+    LoadAvailableUsers();
+    if (availableUsers.size() == 1 && availableUsers[0].size() < sizeof(usernameBuffer)) {
+        selectedUser = 0;
+        strcpy(usernameBuffer, availableUsers[0].c_str());
+    }
 }
 
 void LoginWindow::ClearBuffers() {

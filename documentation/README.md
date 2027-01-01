@@ -50,7 +50,7 @@ A secure wallet application using Dear ImGui with advanced post-quantum cryptogr
 ## Security Improvements v4
 
 ### Enhanced Encryption Stack
-- **Key Derivation**: Scrypt with strong parameters (N=32768, r=8, p=1)
+- **Key Derivation**: Scrypt with strong parameters (N=131072, r=8, p=1)
 - **KEM Standard**: ML-KEM-768 as standardized by NIST FIPS 203
 - **Secret Key Protection**: AES-256-GCM encryption of ML-KEM secret keys
 - **Authentication Tags**: Integrity verification prevents tampering
@@ -125,9 +125,9 @@ Archive Files → Scrypt → AES-256-GCM → Secure Storage
 - Quantum Resistance: ✅ Proven secure against quantum computers
 
 **Scrypt (Key Derivation)**:
-- Parameters: N=32768, r=8, p=1
+- Parameters: N=131072, r=8, p=1
 - Output: 256-bit derived key
-- Memory Cost: ~32MB (prevents ASIC attacks)
+- Memory Cost: ~128MB (prevents ASIC attacks)
 - Time Cost: Configurable difficulty
 
 **AES-256-GCM (Symmetric)**:
@@ -324,7 +324,7 @@ PQCWallet/
 - **Primary Algorithm**: ML-KEM-768 (NIST FIPS 203)
 - **Secondary Encryption**: AES-256-GCM for additional protection
 - **Library**: liboqs (Open Quantum Safe) + OpenSSL
-- **Key Derivation**: Scrypt with parameters N=32768, r=8, p=1
+- **Key Derivation**: Scrypt with parameters N=131072, r=8, p=1
 - **Key Sizes**: 1184 bytes public key, 2400 bytes secret key
 - **Security Level**: Equivalent to AES-192 against quantum attacks + classical protection
 - **File Format**: Enhanced binary encrypted files (~4.8KB per user)
@@ -501,7 +501,7 @@ See `TEST_RESULTS.md` for complete test verification.
 
 ### Security Features Verification
 - **Multi-Layer Login Protection**: ML-KEM-768 + AES-256-GCM verified working
-- **Enhanced Key Derivation**: Scrypt with strong parameters (N=32768, r=8, p=1)
+- **Enhanced Key Derivation**: Scrypt with strong parameters (N=131072, r=8, p=1)
 - **Authenticated Encryption**: AES-GCM provides both encryption and authentication
 - **Legacy Tool Neutralization**: Old extraction tools confirmed non-functional
 - **File Permissions**: Restrictive OS-level permissions (600/700) enforced
@@ -781,4 +781,4 @@ For issues or questions:
 
 ---
 
-**Note**: The current V5 login format uses ML-KEM-768 from liboqs, standardized in NIST FIPS 203. Existing V1-V3 Kyber files and V4 ML-KEM files are read only for automatic migration after successful authentication. Archives use password-derived AES-256-GCM.
+**Note**: The current V6 login format uses ML-KEM-768 from liboqs, standardized in NIST FIPS 203. Existing V1-V3 Kyber files and V4-V5 ML-KEM files are read only for automatic migration after successful authentication. Archives use password-derived AES-256-GCM.

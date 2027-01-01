@@ -180,7 +180,8 @@ void ArchiveWindow::Render() {
     
     // Reserve enough room for the bottom toolbar using the shared GUI metrics.
     const auto& guiMetrics = Settings::Metrics();
-    const float bottomToolbarHeight = guiMetrics.buttonHeight +
+    const float rowHeight = std::max(guiMetrics.buttonHeight, ImGui::GetFrameHeight());
+    const float bottomToolbarHeight = rowHeight +
         ImGui::GetTextLineHeightWithSpacing() + guiMetrics.itemSpacing * 2.0f;
     ImGui::BeginChild("MainContent", ImVec2(0, -bottomToolbarHeight));
     m_dropZoneMin = ImGui::GetWindowPos();
@@ -213,8 +214,10 @@ void ArchiveWindow::Render() {
                    ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                    ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 110.0f);
-        ImGui::TableSetupColumn("Modified", ImGuiTableColumnFlags_WidthFixed, 180.0f);
+        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed,
+                                std::max(110.0f, ImGui::CalcTextSize("1023.99 MB").x));
+        ImGui::TableSetupColumn("Modified", ImGuiTableColumnFlags_WidthFixed,
+                                std::max(180.0f, ImGui::CalcTextSize("2000-00-00 00:00:00").x));
         ImGui::TableHeadersRow();
         
         for (int i = 0; i < static_cast<int>(m_fileList.size()); ++i) {
@@ -223,16 +226,18 @@ void ArchiveWindow::Render() {
             const bool canPreview = IsTextFile(entry.name) || IsImageFile(entry.name);
 
             ImGui::PushID(i);
-            ImGui::TableNextRow(0, guiMetrics.buttonHeight);
+            ImGui::TableNextRow(0, rowHeight);
             ImGui::TableSetColumnIndex(0);
 
             const std::string rowLabel = GetFileTypeIcon(entry.name) + "  " +
                                          entry.name + "##file";
-            if (ImGui::Selectable(
-                    rowLabel.c_str(), selected,
-                    ImGuiSelectableFlags_SpanAllColumns |
-                        ImGuiSelectableFlags_AllowDoubleClick,
-                    ImVec2(0.0f, guiMetrics.buttonHeight))) {
+            ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
+            const bool rowClicked = ImGui::Selectable(
+                rowLabel.c_str(), selected,
+                ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick,
+                ImVec2(0.0f, rowHeight));
+            ImGui::PopStyleVar();
+            if (rowClicked) {
                 m_selectedFile = i;
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     if (canPreview) {
@@ -342,7 +347,7 @@ void ArchiveWindow::Render() {
         m_openRemoveConfirmation = false;
     }
 
-    ImGui::SetNextWindowSize(ImVec2(460.0f, 245.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Settings::DialogSize(460.0f, 245.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
                            ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Remove file", nullptr,
@@ -378,7 +383,7 @@ void ArchiveWindow::Render() {
     if (m_showResetConfirmation && !ImGui::IsPopupOpen("Reset archive")) {
         ImGui::OpenPopup("Reset archive");
     }
-    ImGui::SetNextWindowSize(ImVec2(480.0f, 270.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Settings::DialogSize(480.0f, 270.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
                            ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Reset archive", &m_showResetConfirmation,
@@ -415,7 +420,7 @@ void ArchiveWindow::Render() {
     if (m_showReloadConfirmation && !ImGui::IsPopupOpen("Reload archive")) {
         ImGui::OpenPopup("Reload archive");
     }
-    ImGui::SetNextWindowSize(ImVec2(480.0f, 250.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Settings::DialogSize(480.0f, 250.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
                            ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Reload archive", &m_showReloadConfirmation,
@@ -562,6 +567,23 @@ bool ArchiveWindow::IsVisible() const {
     return m_isVisible;
 }
 
+namespace {
+
+// ImGuiFileDialog computes its scroll range from rows of text height plus
+// ItemSpacing.y. Match the cell padding to that height; with taller rows, the
+// last files in a folder could not be reached by scrolling.
+bool DisplayFileDialog(const char* key, const ImVec2& size) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,
+                        ImVec2(style.CellPadding.x, style.ItemSpacing.y * 0.5f));
+    const bool finished = ImGuiFileDialog::Instance()->Display(
+        key, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize, size, size);
+    ImGui::PopStyleVar();
+    return finished;
+}
+
+} // namespace
+
 void ArchiveWindow::RefreshFileList() {
     if (!m_isLoaded) {
         return;
@@ -609,10 +631,7 @@ void ArchiveWindow::drawGui() {
   }
   
   // Afișăm dialogul cu flag-uri care previn flickering-ul
-  if (ImGuiFileDialog::Instance()->Display("ChooseFileDlgKey", 
-                                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize, 
-                                          dialogSize, 
-                                          dialogPos)) {
+  if (DisplayFileDialog("ChooseFileDlgKey", dialogSize)) {
     if (ImGuiFileDialog::Instance()->IsOk()) { // action if OK
       std::string filePathName = ImGuiFileDialog::Instance()->GetFilePathName();
       std::string filePath = ImGuiFileDialog::Instance()->GetCurrentPath();
@@ -631,8 +650,11 @@ void ArchiveWindow::ShowAddFileDialog() {
     if (!ImGui::IsPopupOpen("Add file")) {
         ImGui::OpenPopup("Add file");
     }
-    ImGui::SetNextWindowSize(ImVec2(560.0f, 360.0f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+    // Grow with the error box, so the footer buttons stay visible.
+    ImGui::SetNextWindowSize(
+        Settings::DialogSize(560.0f, m_addFileError.empty() ? 360.0f : 450.0f),
+        ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always,
                            ImVec2(0.5f, 0.5f));
 
     if (ImGui::BeginPopupModal("Add file", &m_showAddFileDialog,
@@ -642,7 +664,7 @@ void ArchiveWindow::ShowAddFileDialog() {
                               "Choose a file and the name stored inside the archive.");
 
         ImGui::TextUnformatted("Source file");
-        const float browseWidth = 100.0f;
+        const float browseWidth = Settings::IconButtonWidth("Browse", 100.0f);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x -
                                 browseWidth - metrics.itemSpacing);
         ImGui::InputText("##addFilePath", m_filePathBuffer, sizeof(m_filePathBuffer));
@@ -687,7 +709,7 @@ void ArchiveWindow::ShowAddFileDialog() {
         }
 
         const float footerY = ImGui::GetWindowHeight() - metrics.windowPadding -
-                              metrics.buttonHeight;
+                              std::max(metrics.buttonHeight, ImGui::GetFrameHeight());
         if (ImGui::GetCursorPosY() < footerY) {
             ImGui::SetCursorPosY(footerY);
         }
@@ -730,34 +752,34 @@ void ArchiveWindow::ShowAddFileDialog() {
             }
         }
 
+        // The file browser is modal too, so it must be nested inside this popup.
+        // At the same level, each one would close the other on every frame.
+        const ImVec2 dialogSize = GetStandardDialogSize();
+        const ImVec2 dialogPos = GetStandardDialogPosition();
+        if (ImGuiFileDialog::Instance()->IsOpened("FileOpenDialog")) {
+            ImGui::SetNextWindowPos(dialogPos);
+            ImGui::SetNextWindowSize(dialogSize);
+        }
+        if (DisplayFileDialog("FileOpenDialog", dialogSize)) {
+            if (ImGuiFileDialog::Instance()->IsOk()) {
+                const std::string selectedPath =
+                    ImGuiFileDialog::Instance()->GetFilePathName();
+                const std::string selectedName =
+                    ImGuiFileDialog::Instance()->GetCurrentFileName();
+                strncpy(m_filePathBuffer, selectedPath.c_str(),
+                        sizeof(m_filePathBuffer) - 1);
+                m_filePathBuffer[sizeof(m_filePathBuffer) - 1] = '\0';
+                strncpy(m_fileNameBuffer, selectedName.c_str(),
+                        sizeof(m_fileNameBuffer) - 1);
+                m_fileNameBuffer[sizeof(m_fileNameBuffer) - 1] = '\0';
+                m_addFileError.clear();
+            }
+            ImGuiFileDialog::Instance()->Close();
+        }
+
         ImGui::EndPopup();
     }
 
-    const ImVec2 dialogSize = GetStandardDialogSize();
-    const ImVec2 dialogPos = GetStandardDialogPosition();
-    if (ImGuiFileDialog::Instance()->IsOpened("FileOpenDialog")) {
-        ImGui::SetNextWindowPos(dialogPos);
-        ImGui::SetNextWindowSize(dialogSize);
-    }
-    if (ImGuiFileDialog::Instance()->Display(
-            "FileOpenDialog",
-            ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize,
-            dialogSize, dialogPos)) {
-        if (ImGuiFileDialog::Instance()->IsOk()) {
-            const std::string selectedPath =
-                ImGuiFileDialog::Instance()->GetFilePathName();
-            const std::string selectedName =
-                ImGuiFileDialog::Instance()->GetCurrentFileName();
-            strncpy(m_filePathBuffer, selectedPath.c_str(),
-                    sizeof(m_filePathBuffer) - 1);
-            m_filePathBuffer[sizeof(m_filePathBuffer) - 1] = '\0';
-            strncpy(m_fileNameBuffer, selectedName.c_str(),
-                    sizeof(m_fileNameBuffer) - 1);
-            m_fileNameBuffer[sizeof(m_fileNameBuffer) - 1] = '\0';
-            m_addFileError.clear();
-        }
-        ImGuiFileDialog::Instance()->Close();
-    }
     if (!m_showAddFileDialog &&
         !ImGuiFileDialog::Instance()->IsOpened("FileOpenDialog")) {
         m_addFileError.clear();
@@ -778,8 +800,11 @@ void ArchiveWindow::ShowExtractDialog() {
     if (!ImGui::IsPopupOpen("Extract file")) {
         ImGui::OpenPopup("Extract file");
     }
-    ImGui::SetNextWindowSize(ImVec2(560.0f, 330.0f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+    // Grow with the error box, so the footer buttons stay visible.
+    ImGui::SetNextWindowSize(
+        Settings::DialogSize(560.0f, m_extractFileError.empty() ? 330.0f : 420.0f),
+        ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always,
                            ImVec2(0.5f, 0.5f));
 
     if (ImGui::BeginPopupModal("Extract file", &m_showExtractDialog,
@@ -791,7 +816,7 @@ void ArchiveWindow::ShowExtractDialog() {
                               subtitle.c_str());
 
         ImGui::TextUnformatted("Destination");
-        const float browseWidth = 100.0f;
+        const float browseWidth = Settings::IconButtonWidth("Browse", 100.0f);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x -
                                 browseWidth - metrics.itemSpacing);
         ImGui::InputText("##extractPath", m_extractPathBuffer,
@@ -820,7 +845,8 @@ void ArchiveWindow::ShowExtractDialog() {
             ImGui::PushStyleColor(
                 ImGuiCol_Border,
                 ImVec4(errorColor.x, errorColor.y, errorColor.z, 0.45f));
-            if (ImGui::BeginChild("ExtractFileError", ImVec2(0.0f, 58.0f), true,
+            if (ImGui::BeginChild("ExtractFileError",
+                                  ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 2.0f + 22.0f), true,
                                   ImGuiWindowFlags_NoScrollbar)) {
                 settings.DrawIcon(Settings::UiIcon::Error, errorColor, 18.0f);
                 ImGui::SameLine(0.0f, metrics.itemSpacing);
@@ -831,7 +857,7 @@ void ArchiveWindow::ShowExtractDialog() {
         }
 
         const float footerY = ImGui::GetWindowHeight() - metrics.windowPadding -
-                              metrics.buttonHeight;
+                              std::max(metrics.buttonHeight, ImGui::GetFrameHeight());
         if (ImGui::GetCursorPosY() < footerY) {
             ImGui::SetCursorPosY(footerY);
         }
@@ -842,9 +868,14 @@ void ArchiveWindow::ShowExtractDialog() {
         const bool cancelRequested =
             settings.Button("Cancel", Settings::ButtonVariant::Ghost, 100.0f);
         ImGui::SameLine();
+        // Replacing an existing file needs a second, explicit click for the same path.
+        const bool replaceConfirmed = !m_extractReplacePath.empty() &&
+                                      m_extractReplacePath == m_extractPathBuffer;
         const bool extractRequested = settings.IconButton(
-            "Extract", Settings::UiIcon::Folder,
-            Settings::ButtonVariant::Primary, 120.0f);
+            replaceConfirmed ? "Replace" : "Extract",
+            replaceConfirmed ? Settings::UiIcon::Warning : Settings::UiIcon::Folder,
+            replaceConfirmed ? Settings::ButtonVariant::Danger
+                             : Settings::ButtonVariant::Primary, 120.0f);
 
         if (cancelRequested) {
             m_showExtractDialog = false;
@@ -852,11 +883,16 @@ void ArchiveWindow::ShowExtractDialog() {
             ImGui::CloseCurrentPopup();
         } else if (extractRequested) {
             const std::string destination(m_extractPathBuffer);
+            bool destinationExists = false;
             if (destination.empty()) {
                 m_extractFileError = "Choose an extraction destination.";
-            } else if (!m_archive->ExtractFile(entry.name, destination)) {
-                m_extractFileError =
-                    "The file could not be extracted to this destination.";
+            } else if (!m_archive->ExtractFile(entry.name, destination, replaceConfirmed,
+                                               &destinationExists)) {
+                m_extractReplacePath = destinationExists ? destination : std::string();
+                m_extractFileError = destinationExists
+                    ? "This file already exists. Press Replace to overwrite it, "
+                      "or change the destination."
+                    : "The file could not be extracted to this destination.";
             } else {
                 m_showExtractDialog = false;
                 m_extractFileError.clear();
@@ -865,37 +901,38 @@ void ArchiveWindow::ShowExtractDialog() {
             }
         }
 
+        // The file browser is modal too, so it must be nested inside this popup.
+        // At the same level, each one would close the other on every frame.
+        const ImVec2 dialogSize = GetStandardDialogSize();
+        const ImVec2 dialogPos = GetStandardDialogPosition();
+        if (ImGuiFileDialog::Instance()->IsOpened("ChooseFolderDlgKey")) {
+            ImGui::SetNextWindowPos(dialogPos, ImGuiCond_Always);
+            ImGui::SetNextWindowSize(dialogSize, ImGuiCond_Always);
+        }
+        if (DisplayFileDialog("ChooseFolderDlgKey", dialogSize)) {
+            if (ImGuiFileDialog::Instance()->IsOk() &&
+                m_selectedFile >= 0 &&
+                m_selectedFile < static_cast<int>(m_fileList.size())) {
+                const std::filesystem::path destination =
+                    std::filesystem::path(
+                        ImGuiFileDialog::Instance()->GetCurrentPath()) /
+                    m_fileList[m_selectedFile].name;
+                const std::string destinationText = destination.string();
+                strncpy(m_extractPathBuffer, destinationText.c_str(),
+                        sizeof(m_extractPathBuffer) - 1);
+                m_extractPathBuffer[sizeof(m_extractPathBuffer) - 1] = '\0';
+                m_extractFileError.clear();
+            }
+            ImGuiFileDialog::Instance()->Close();
+        }
+
         ImGui::EndPopup();
     }
 
-    const ImVec2 dialogSize = GetStandardDialogSize();
-    const ImVec2 dialogPos = GetStandardDialogPosition();
-    if (ImGuiFileDialog::Instance()->IsOpened("ChooseFolderDlgKey")) {
-        ImGui::SetNextWindowPos(dialogPos, ImGuiCond_Always);
-        ImGui::SetNextWindowSize(dialogSize, ImGuiCond_Always);
-    }
-    if (ImGuiFileDialog::Instance()->Display(
-            "ChooseFolderDlgKey",
-            ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize,
-            dialogSize, dialogPos)) {
-        if (ImGuiFileDialog::Instance()->IsOk() &&
-            m_selectedFile >= 0 &&
-            m_selectedFile < static_cast<int>(m_fileList.size())) {
-            const std::filesystem::path destination =
-                std::filesystem::path(
-                    ImGuiFileDialog::Instance()->GetCurrentPath()) /
-                m_fileList[m_selectedFile].name;
-            const std::string destinationText = destination.string();
-            strncpy(m_extractPathBuffer, destinationText.c_str(),
-                    sizeof(m_extractPathBuffer) - 1);
-            m_extractPathBuffer[sizeof(m_extractPathBuffer) - 1] = '\0';
-            m_extractFileError.clear();
-        }
-        ImGuiFileDialog::Instance()->Close();
-    }
     if (!m_showExtractDialog &&
         !ImGuiFileDialog::Instance()->IsOpened("ChooseFolderDlgKey")) {
         m_extractFileError.clear();
+        m_extractReplacePath.clear();
     }
 }
 void ArchiveWindow::ShowFileViewer() {
@@ -1186,7 +1223,8 @@ void ArchiveWindow::ShowArchiveStats() {
                            ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Category", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Files", ImGuiTableColumnFlags_WidthFixed, 80.0f);
-            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed,
+                                std::max(110.0f, ImGui::CalcTextSize("1023.99 MB").x));
             ImGui::TableHeadersRow();
             for (const auto& category : categories) {
                 if (category.count == 0) {
@@ -1519,7 +1557,8 @@ void ArchiveWindow::DrawToastNotification() {
         windowPosition.y + 72.0f);
     const ImVec2 toastMaximum(toastPosition.x + toastWidth,
                               toastPosition.y + toastHeight);
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    // The file table is a child window and would cover the window draw list.
+    ImDrawList* drawList = ImGui::GetForegroundDrawList();
     const ImVec4 background(colors.surfaceElevated[0], colors.surfaceElevated[1],
                             colors.surfaceElevated[2], 0.97f * alpha);
     const ImVec4 textColor(colors.primaryText[0], colors.primaryText[1],
@@ -1534,7 +1573,7 @@ void ArchiveWindow::DrawToastNotification() {
         ImDrawFlags_RoundCornersLeft);
     settings.DrawIconAt(icon, accent,
                         ImVec2(toastPosition.x + 18.0f, toastPosition.y + 20.0f),
-                        22.0f);
+                        22.0f, drawList);
 
     const ImVec2 labelPosition(toastPosition.x + 54.0f,
                                toastPosition.y + 13.0f);

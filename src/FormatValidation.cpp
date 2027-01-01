@@ -1,4 +1,5 @@
 #include "FormatValidation.h"
+#include "KdfParams.h"
 
 #include <array>
 #include <cstring>
@@ -12,12 +13,22 @@ constexpr std::size_t MAX_USER_FILE_SIZE = 64U * 1024U * 1024U;
 constexpr std::size_t MAX_CONTAINER_SIZE = 1024U * 1024U * 1024U;
 constexpr std::array<std::uint8_t, 8> USER_V5_MAGIC =
     {'P', 'Q', 'C', 'U', 'S', 'R', '0', '5'};
+constexpr std::array<std::uint8_t, 8> USER_V6_MAGIC =
+    {'P', 'Q', 'C', 'U', 'S', 'R', '0', '6'};
+constexpr std::array<std::uint8_t, 8> ARCHIVE_V3_MAGIC =
+    {'P', 'Q', 'C', 'E', 'N', 'C', '0', '3'};
 constexpr std::array<std::uint8_t, 8> ARCHIVE_V2_MAGIC =
     {'P', 'Q', 'C', 'E', 'N', 'C', '0', '2'};
 constexpr std::array<std::uint8_t, 8> ARCHIVE_V1_MAGIC =
     {'P', 'Q', 'C', 'E', 'N', 'C', '0', '1'};
 constexpr std::array<std::uint8_t, 8> DATABASE_V2_MAGIC =
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '2'};
+constexpr std::array<std::uint8_t, 8> DATABASE_V3_MAGIC =
+    {'P', 'Q', 'C', 'D', 'B', '0', '0', '3'};
+constexpr std::array<std::uint8_t, 8> BACKUP_V1_MAGIC =
+    {'P', 'Q', 'C', 'B', 'K', 'P', '0', '1'};
+constexpr std::array<std::uint8_t, 8> BACKUP_V2_MAGIC =
+    {'P', 'Q', 'C', 'B', 'K', 'P', '0', '2'};
 
 bool StartsWith(const std::uint8_t* data, std::size_t size,
                 const std::array<std::uint8_t, 8>& magic) noexcept {
@@ -92,33 +103,61 @@ bool ValidateNativeComponents(const std::uint8_t* data, std::size_t size,
     return offset == size;
 }
 
+// Reads KDF id, N, r and p and requires the exact set bound to the format version.
+bool ReadExpectedKdf(const std::uint8_t* data, std::size_t size, std::size_t& offset,
+                     const KdfParams::Scrypt& expected) noexcept {
+    std::uint32_t kdf = 0;
+    KdfParams::Scrypt params{};
+    return ReadBe32(data, size, offset, kdf) && ReadBe64(data, size, offset, params.n) &&
+           ReadBe32(data, size, offset, params.r) && ReadBe32(data, size, offset, params.p) &&
+           kdf == KdfParams::SCRYPT_ID && params == expected;
+}
+
+bool ValidatePortableUser(const std::uint8_t* data, std::size_t size,
+                          std::uint32_t expectedVersion) noexcept {
+    std::size_t offset = USER_V5_MAGIC.size();
+    std::uint32_t version = 0;
+    std::uint64_t totalSize = 0;
+    std::uint32_t componentCount = 0;
+    if (!ReadBe32(data, size, offset, version) ||
+        !ReadBe64(data, size, offset, totalSize) ||
+        version != expectedVersion || totalSize != size ||
+        (expectedVersion >= 6 &&
+         !ReadExpectedKdf(data, size, offset, KdfParams::SCRYPT_CURRENT)) ||
+        !ReadBe32(data, size, offset, componentCount) || componentCount != 9) {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < componentCount; ++i) {
+        std::uint64_t componentSize = 0;
+        if (!ReadBe64(data, size, offset, componentSize) || offset > size ||
+            !SkipComponent(size, offset, componentSize)) {
+            return false;
+        }
+    }
+    return offset == size;
+}
+
 bool ValidateAuthenticatedContainer(const std::uint8_t* data, std::size_t size,
                                     const std::array<std::uint8_t, 8>& magic,
-                                    std::uint32_t expectedVersion) noexcept {
+                                    std::uint32_t expectedVersion,
+                                    const KdfParams::Scrypt& expectedKdf) noexcept {
     if (data == nullptr || size > MAX_CONTAINER_SIZE || size < 112 ||
         !StartsWith(data, size, magic)) {
         return false;
     }
     std::size_t offset = magic.size();
     std::uint32_t version = 0;
-    std::uint32_t kdf = 0;
-    std::uint64_t n = 0;
-    std::uint32_t r = 0;
-    std::uint32_t p = 0;
     std::uint32_t saltSize = 0;
     std::uint32_t nonceSize = 0;
     std::uint32_t tagSize = 0;
     std::uint64_t ciphertextSize = 0;
     if (!ReadBe32(data, size, offset, version) ||
-        !ReadBe32(data, size, offset, kdf) ||
-        !ReadBe64(data, size, offset, n) ||
-        !ReadBe32(data, size, offset, r) ||
-        !ReadBe32(data, size, offset, p) ||
+        !ReadExpectedKdf(data, size, offset, expectedKdf) ||
         !ReadBe32(data, size, offset, saltSize) ||
         !ReadBe32(data, size, offset, nonceSize) ||
         !ReadBe32(data, size, offset, tagSize) ||
         !ReadBe64(data, size, offset, ciphertextSize) ||
-        version != expectedVersion || kdf != 1 || n != 32768 || r != 8 || p != 1 ||
+        version != expectedVersion ||
         saltSize != 32 || nonceSize != 12 || tagSize != 16 || ciphertextSize == 0 ||
         ciphertextSize > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
         return false;
@@ -139,29 +178,13 @@ bool ValidateUserFile(const std::uint8_t* data, std::size_t size,
         return false;
     }
 
-    if (StartsWith(data, size, USER_V5_MAGIC)) {
-        std::size_t offset = USER_V5_MAGIC.size();
-        std::uint32_t version = 0;
-        std::uint64_t totalSize = 0;
-        std::uint32_t componentCount = 0;
-        if (!ReadBe32(data, size, offset, version) ||
-            !ReadBe64(data, size, offset, totalSize) ||
-            !ReadBe32(data, size, offset, componentCount) ||
-            version != 5 || totalSize != size || componentCount != 9) {
-            return false;
-        }
-        for (std::uint32_t i = 0; i < componentCount; ++i) {
-            std::uint64_t componentSize = 0;
-            if (!ReadBe64(data, size, offset, componentSize) || offset > size ||
-                !SkipComponent(size, offset, componentSize)) {
-                return false;
-            }
-        }
-        if (offset != size) {
+    const bool isV6 = StartsWith(data, size, USER_V6_MAGIC);
+    if (isV6 || StartsWith(data, size, USER_V5_MAGIC)) {
+        if (!ValidatePortableUser(data, size, isV6 ? 6 : 5)) {
             return false;
         }
         if (format != nullptr) {
-            *format = UserFormat::V5;
+            *format = isV6 ? UserFormat::V6 : UserFormat::V5;
         }
         return true;
     }
@@ -194,7 +217,10 @@ bool ValidateUserFile(const std::uint8_t* data, std::size_t size,
 }
 
 bool ValidateArchiveFile(const std::uint8_t* data, std::size_t size) noexcept {
-    if (ValidateAuthenticatedContainer(data, size, ARCHIVE_V2_MAGIC, 2)) {
+    if (ValidateAuthenticatedContainer(data, size, ARCHIVE_V3_MAGIC, 3,
+                                       KdfParams::SCRYPT_CURRENT) ||
+        ValidateAuthenticatedContainer(data, size, ARCHIVE_V2_MAGIC, 2,
+                                       KdfParams::SCRYPT_LEGACY)) {
         return true;
     }
     if (!StartsWith(data, size, ARCHIVE_V1_MAGIC) || size < 17 ||
@@ -207,8 +233,18 @@ bool ValidateArchiveFile(const std::uint8_t* data, std::size_t size) noexcept {
            payloadSize == size - offset;
 }
 
-bool ValidateDatabaseV2(const std::uint8_t* data, std::size_t size) noexcept {
-    return ValidateAuthenticatedContainer(data, size, DATABASE_V2_MAGIC, 2);
+bool ValidateDatabaseFile(const std::uint8_t* data, std::size_t size) noexcept {
+    return ValidateAuthenticatedContainer(data, size, DATABASE_V3_MAGIC, 3,
+                                          KdfParams::SCRYPT_CURRENT) ||
+           ValidateAuthenticatedContainer(data, size, DATABASE_V2_MAGIC, 2,
+                                          KdfParams::SCRYPT_LEGACY);
+}
+
+bool ValidateBackupFile(const std::uint8_t* data, std::size_t size) noexcept {
+    return ValidateAuthenticatedContainer(data, size, BACKUP_V2_MAGIC, 2,
+                                          KdfParams::SCRYPT_CURRENT) ||
+           ValidateAuthenticatedContainer(data, size, BACKUP_V1_MAGIC, 1,
+                                          KdfParams::SCRYPT_LEGACY);
 }
 
 } // namespace FormatValidation

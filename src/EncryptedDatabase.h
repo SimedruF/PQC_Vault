@@ -4,147 +4,9 @@
 #include <string>
 #include <vector>
 #include "SecureMemory.h"
+#include "SimpleJson.h"
 #include <map>
 #include <sstream>
-
-// Simple JSON-like structure for our database
-struct SimpleJSON {
-    std::map<std::string, std::string> data;
-    
-    std::string& operator[](const std::string& key) {
-        return data[key];
-    }
-    
-    const std::string& operator[](const std::string& key) const {
-        static std::string empty;
-        auto it = data.find(key);
-        return it != data.end() ? it->second : empty;
-    }
-    
-    bool isMember(const std::string& key) const {
-        return data.find(key) != data.end();
-    }
-    
-    std::vector<std::string> getMemberNames() const {
-        std::vector<std::string> names;
-        for (const auto& pair : data) {
-            names.push_back(pair.first);
-        }
-        return names;
-    }
-    
-    std::string toJsonString() const {
-        std::stringstream ss;
-        ss << "{";
-        bool first = true;
-        for (const auto& pair : data) {
-            if (!first) ss << ",";
-            ss << "\"" << pair.first << "\":\"" << pair.second << "\"";
-            first = false;
-        }
-        ss << "}";
-        return ss.str();
-    }
-    
-    // Simple JSON parser for basic key-value pairs
-    bool parseFromString(const std::string& json_str) {
-        data.clear();
-        
-        // Simple but effective JSON parsing for our specific format
-        size_t pos = 0;
-        while (pos < json_str.length()) {
-            // Find opening quote for key
-            size_t key_start = json_str.find("\"", pos);
-            if (key_start == std::string::npos) break;
-            key_start++;
-            
-            // Find closing quote for key
-            size_t key_end = json_str.find("\"", key_start);
-            if (key_end == std::string::npos) break;
-            
-            std::string key = json_str.substr(key_start, key_end - key_start);
-            
-            // Find colon
-            size_t colon_pos = json_str.find(":", key_end);
-            if (colon_pos == std::string::npos) break;
-            
-            // Skip whitespace after colon
-            size_t value_start = colon_pos + 1;
-            while (value_start < json_str.length() && isspace(json_str[value_start])) {
-                value_start++;
-            }
-            
-            if (value_start >= json_str.length()) break;
-            
-            std::string value;
-            if (json_str[value_start] == '"') {
-                // String value
-                value_start++; // Skip opening quote
-                size_t value_end = value_start;
-                
-                // Find closing quote, handling nested JSON
-                int brace_depth = 0;
-                bool escaped = false;
-                
-                while (value_end < json_str.length()) {
-                    char c = json_str[value_end];
-                    
-                    if (escaped) {
-                        escaped = false;
-                        value_end++;
-                        continue;
-                    }
-                    
-                    if (c == '\\') {
-                        escaped = true;
-                        value_end++;
-                        continue;
-                    }
-                    
-                    if (c == '{') brace_depth++;
-                    else if (c == '}') brace_depth--;
-                    else if (c == '"' && brace_depth == 0) {
-                        // Found the closing quote
-                        break;
-                    }
-                    
-                    value_end++;
-                }
-                
-                if (value_end < json_str.length()) {
-                    value = json_str.substr(value_start, value_end - value_start);
-                    pos = value_end + 1;
-                } else {
-                    break;
-                }
-            } else {
-                // Non-string value
-                size_t value_end = json_str.find_first_of(",}", value_start);
-                if (value_end == std::string::npos) {
-                    value = json_str.substr(value_start);
-                    pos = json_str.length();
-                } else {
-                    value = json_str.substr(value_start, value_end - value_start);
-                    pos = value_end;
-                }
-                
-                // Trim whitespace
-                while (!value.empty() && isspace(value.back())) {
-                    value.pop_back();
-                }
-            }
-            
-            data[key] = value;
-            
-            // Move to next key-value pair
-            pos = json_str.find(",", pos);
-            if (pos == std::string::npos) break;
-            pos++;
-        }
-        
-        return !data.empty();
-    }
-};
 
 /**
  * @brief Encrypted Database for storing user credentials using Post-Quantum Cryptography
@@ -166,11 +28,20 @@ public:
         std::string username;
         std::string email;
         std::string website;
-        std::string encrypted_password;
+        std::string password;            // Recoverable password, protected by the container
+        std::string encrypted_password;  // SHA-256 verifier; older records only
         std::string salt;
         std::string created_at;
         std::string last_login;
         std::map<std::string, std::string> metadata;
+
+        UserRecord() = default;
+        UserRecord(const UserRecord&) = default;
+        UserRecord& operator=(const UserRecord&) = default;
+        ~UserRecord() { SecureMemory::Cleanse(password); }
+
+        // Older records keep only a verifier, so their password cannot be shown.
+        bool hasRecoverablePassword() const { return !password.empty(); }
         
         // Convert to/from JSON
         SimpleJSON toJson() const;
@@ -203,10 +74,10 @@ public:
     bool addUser(const UserRecord& record);
 
     /**
-     * @brief Check whether a text field can be stored without damaging the database
+     * @brief Check whether a single-line text field can be stored
      *
-     * The PQCDB002 payload stores field values unescaped, so quotes, braces,
-     * backslashes and control characters would corrupt it when it is reloaded.
+     * Values are escaped, so any printable text is accepted. Control characters
+     * are refused because they are never valid in these fields.
      */
     static bool isStorableField(const std::string& value);
 
@@ -319,6 +190,7 @@ private:
     SimpleJSON database_json_;
     bool is_loaded_;
     bool is_modified_;
+    bool needs_migration_ = false;
 
     /**
      * @brief Load database from encrypted file
@@ -331,6 +203,10 @@ private:
      * @return true if successful, false otherwise
      */
     bool saveDatabase();
+
+    // Re-encrypt an authenticated older file as PQCDB003 with escaped records. The
+    // replacement is decrypted and compared before it atomically replaces the file.
+    bool migrateDatabase();
 
 };
 

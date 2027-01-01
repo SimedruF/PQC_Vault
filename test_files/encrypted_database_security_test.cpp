@@ -1,5 +1,6 @@
 #include "EncryptedDatabase.h"
 #include "AtomicFile.h"
+#include "legacy_container_fixture.h"
 
 #include <algorithm>
 #include <array>
@@ -97,7 +98,7 @@ int main() {
         const fs::path databasePath = testRoot / "vault.pqc";
         EncryptedDatabase database(databasePath.string(), password);
         success &= Expect(database.initialize(), "create encrypted database");
-        success &= Expect(HasMagic(databasePath, "PQCDB002"), "write PQCDB002 header");
+        success &= Expect(HasMagic(databasePath, "PQCDB003"), "write PQCDB003 header");
 
         const std::vector<uint8_t> emptyDatabaseEncryption = ReadAll(databasePath);
         const auto record = MakeRecord("alice");
@@ -156,7 +157,7 @@ int main() {
             success &= Expect(!editable.updateUser("nobody", MakeRecord("nobody")),
                               "refuse to update a missing record");
 
-            for (const std::string unsafe : {"a\"b", "a{b", "a}b", "a\\", "a\nb"}) {
+            for (const std::string unsafe : {"a\nb", "a\x01", "a\x7f"}) {
                 auto update = edited;
                 update.email = unsafe;
                 auto addition = MakeRecord("dave");
@@ -166,7 +167,7 @@ int main() {
                 success &= Expect(!editable.updateUser("bob", update) &&
                                   !editable.updateUser("bob", badName) &&
                                   !editable.addUser(addition),
-                                  "refuse characters that would corrupt the payload");
+                                  "refuse control characters");
             }
             success &= Expect(ReadAll(editPath) == beforeRename,
                               "refused edits do not modify the database file");
@@ -184,6 +185,59 @@ int main() {
                               "persist replacement credential");
             success &= Expect(reopened.getUser("carol", found) &&
                               found.email == "carol@example.test", "keep other records unchanged");
+        }
+
+        // Escaped payload and recoverable passwords
+        {
+            const fs::path path = testRoot / "escaped.pqc";
+            EncryptedDatabase writer(path.string(), password);
+            success &= Expect(writer.initialize(), "create database for escaping");
+            const std::vector<std::string> values = {
+                "a\"b", "a{b", "a}b", "a\\", "\\\"", "{\"x\":\"y\"}", "a,b:c", "\xc8\x99i",
+                "\\u0041", "'"};
+            for (const auto& value : values) {
+                auto special = MakeRecord("n" + value);
+                special.email = value;
+                special.website = value;
+                special.password = value + "\n\t" + value;
+                special.encrypted_password.clear();
+                special.salt.clear();
+                success &= Expect(writer.addUser(special), "store special characters");
+            }
+            EncryptedDatabase reader(path.string(), password);
+            success &= Expect(reader.initialize() &&
+                              reader.getAllUsernames().size() == values.size(),
+                              "special characters never hide other records");
+            for (const auto& value : values) {
+                EncryptedDatabase::UserRecord loaded;
+                success &= Expect(reader.getUser("n" + value, loaded) && loaded.email == value &&
+                                  loaded.website == value &&
+                                  loaded.password == value + "\n\t" + value &&
+                                  loaded.hasRecoverablePassword(),
+                                  "round-trip special characters and password");
+                success &= Expect(reader.verifyCredentials("n" + value, loaded.password) &&
+                                  !reader.verifyCredentials("n" + value, "wrong") &&
+                                  !reader.verifyCredentials("n" + value, ""),
+                                  "verify a recoverable password");
+            }
+            success &= Expect(reader.getStatistics()["Recoverable Passwords"] == "10" &&
+                              reader.getStatistics()["Verify Only"] == "0",
+                              "count recoverable passwords");
+
+            EncryptedDatabase::UserRecord empty = MakeRecord("verifier");
+            empty.encrypted_password.clear();
+            success &= Expect(reader.addUser(empty) && !reader.verifyCredentials("verifier", ""),
+                              "a record without password never verifies");
+
+            for (const std::string text :
+                 {"", "{", "{}x", " {}", "{\"a\":\"b\"", "{\"a\":\"b\"}x", "{\"a\":\"b\",}",
+                  "{\"b\":\"\",\"a\":\"\"}", "{\"a\":\"\",\"a\":\"\"}", "{\"a\":1}",
+                  "{\"a\":\"\\n\"}", "{\"a\":\"\\u0041\"}", "{\"a\":\"\\u001F\"}",
+                  "{\"a\":\"\\u00\"}", "{\"a\":\"\n\"}", "{\"a\":\"\\"}) {
+                SimpleJSON strict;
+                success &= Expect(!strict.parseEscaped(text) && strict.data.empty(),
+                                  "strict parser rejects: " + text);
+            }
         }
 
         const std::string newPassword = "new database master password";
@@ -217,13 +271,84 @@ int main() {
                           "create legacy plaintext database fixture");
         EncryptedDatabase legacyReader(legacyPath.string(), password);
         success &= Expect(legacyReader.initialize(), "load and migrate legacy database");
-        success &= Expect(HasMagic(legacyPath, "PQCDB002"),
-                          "rewrite plaintext database as PQCDB002");
+        success &= Expect(HasMagic(legacyPath, "PQCDB003"),
+                          "rewrite plaintext database as PQCDB003");
         EncryptedDatabase::UserRecord migratedRecord;
         success &= Expect(legacyReader.getUser("legacy", migratedRecord),
                           "retain legacy record during migration");
         success &= Expect(migratedRecord.email == legacyRecord.email,
                           "preserve legacy record contents");
+
+        // Automatic PQCDB002 -> PQCDB003 migration
+        const fs::path v2Path = testRoot / "v2.pqc";
+        const auto v2Record = MakeRecord("erin");
+        SimpleJSON v2Root;
+        v2Root["version"] = "2.0";
+        v2Root["created_at"] = "100";
+        v2Root["algorithm"] = "scrypt/AES-256-GCM";
+        v2Root["user_erin"] = v2Record.toJson().toJsonString();
+        const std::string v2Json = v2Root.toJsonString();
+        success &= Expect(LegacyFixture::WriteContainer(
+                              v2Path, "PQCDB002", 2, password,
+                              std::vector<uint8_t>(v2Json.begin(), v2Json.end())),
+                          "create PQCDB002 fixture");
+        const std::vector<uint8_t> v2Bytes = ReadAll(v2Path);
+        EncryptedDatabase v2Wrong(v2Path.string(), "wrong password");
+        success &= Expect(!v2Wrong.initialize() && ReadAll(v2Path) == v2Bytes,
+                          "wrong password does not migrate PQCDB002");
+
+        EncryptedDatabase::UserRecord v2Loaded;
+        {
+            AtomicFile::Testing::FailNextWriteBeforeReplace();
+            EncryptedDatabase interrupted(v2Path.string(), password);
+            success &= Expect(interrupted.initialize() && interrupted.getUser("erin", v2Loaded) &&
+                              ReadAll(v2Path) == v2Bytes,
+                              "interrupted migration keeps PQCDB002 usable and unchanged");
+        }
+        EncryptedDatabase v2Migrated(v2Path.string(), password);
+        success &= Expect(v2Migrated.initialize() && HasMagic(v2Path, "PQCDB003") &&
+                          LegacyFixture::ScryptN(v2Path) == 131072,
+                          "migrate PQCDB002 to PQCDB003 with the current scrypt cost");
+        const std::vector<uint8_t> v3Bytes = ReadAll(v2Path);
+        EncryptedDatabase v3Reader(v2Path.string(), password);
+        success &= Expect(v3Reader.initialize() && v3Reader.getUser("erin", v2Loaded) &&
+                          v2Loaded.email == v2Record.email && ReadAll(v2Path) == v3Bytes,
+                          "migrated database keeps its records and is not rewritten again");
+
+        success &= Expect(!v2Loaded.hasRecoverablePassword() &&
+                          v2Loaded.encrypted_password == v2Record.encrypted_password &&
+                          !fs::exists(v2Path.string() + ".recovery"),
+                          "migrated record keeps its verifier and needs no recovery copy");
+
+        // A '{' stored unescaped by older versions hides every record after it.
+        SimpleJSON damagedRoot = v2Root;
+        auto damagedRecord = MakeRecord("brace");
+        damagedRecord.email = "a{b";
+        damagedRoot["user_brace"] = damagedRecord.toJson().toJsonString();
+        const std::string damagedJson = damagedRoot.toJsonString();
+        const fs::path damagedPath = testRoot / "damaged.pqc";
+        success &= Expect(LegacyFixture::WriteContainer(
+                              damagedPath, "PQCDB002", 2, password,
+                              std::vector<uint8_t>(damagedJson.begin(), damagedJson.end())),
+                          "create damaged PQCDB002 fixture");
+        const auto damagedBytes = ReadAll(damagedPath);
+        {
+            AtomicFile::Testing::FailNextWriteBeforeReplace();
+            EncryptedDatabase unpreserved(damagedPath.string(), password);
+            success &= Expect(!unpreserved.initialize() && ReadAll(damagedPath) == damagedBytes,
+                              "do not touch a damaged database that cannot be preserved");
+        }
+        EncryptedDatabase damaged(damagedPath.string(), password);
+        success &= Expect(damaged.initialize() &&
+                          ReadAll(damagedPath.string() + ".recovery") == damagedBytes,
+                          "keep the encrypted original of a damaged database");
+
+        auto tamperedV2 = v2Bytes;
+        tamperedV2.back() ^= 0x01;
+        success &= Expect(LegacyFixture::Write(v2Path, tamperedV2), "tamper PQCDB002");
+        EncryptedDatabase v2Tampered(v2Path.string(), password);
+        success &= Expect(!v2Tampered.initialize() && ReadAll(v2Path) == tamperedV2,
+                          "modified PQCDB002 is rejected and not migrated");
     } catch (const std::exception& exception) {
         std::cerr << "FAILED with exception: " << exception.what() << std::endl;
         success = false;

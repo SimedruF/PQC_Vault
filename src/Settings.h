@@ -3,6 +3,7 @@
 
 struct ImVec4;
 struct ImVec2;
+struct ImDrawList;
 
 class Settings {
 public:
@@ -101,6 +102,9 @@ public:
     static void PrepareFloatingWindow(const ImVec2& preferredSize);
     static void KeepWindowInViewport();
 
+    // Size for a fixed-size dialog: grows with the font and fits the viewport.
+    static ImVec2 DialogSize(float width, float height);
+
     // Width that fits the label at the current font size, at least minimumWidth.
     static float ButtonWidth(const char* label, float minimumWidth = 0.0f);
     static float IconButtonWidth(const char* label, float minimumWidth = 0.0f);
@@ -116,7 +120,8 @@ public:
     void DrawIcon(UiIcon icon, const ImVec4& color, float size = 20.0f,
                   bool advanceLayout = true) const;
     void DrawIconAt(UiIcon icon, const ImVec4& color,
-                    const ImVec2& screenPosition, float size) const;
+                    const ImVec2& screenPosition, float size,
+                    ImDrawList* targetDrawList = nullptr) const;
     void DialogHeader(UiIcon icon, const char* title, const char* subtitle = nullptr) const;
     
     // Compatibility helper for older views. New code should use Button().

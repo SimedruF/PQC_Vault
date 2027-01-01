@@ -5,9 +5,10 @@
 Suita conține 11 teste CTest. Pe lângă fluxurile criptografice și tranzacționale
 existente, sunt verificate acum:
 
-- parsarea structurală a formatelor de utilizator V1–V5;
-- containerele `PQCENC01`, `PQCENC02` și `PQCDB002` trunchiate, supradimensionate
-  sau cu date suplimentare;
+- parsarea structurală a formatelor de utilizator V1–V6;
+- arhivele, bazele de date și backup-urile în versiunile vechi și noi: trunchiate,
+  supradimensionate, cu date suplimentare sau cu alți parametri scrypt;
+- migrarea automată la formatele noi, inclusiv întreruptă sau cu parolă greșită;
 - arhive cu fișiere goale și cu un fișier reprezentativ de 8 MiB;
 - limite de 64 MiB pentru fișierul utilizatorului, 16 MiB per componentă,
   512 MiB per intrare de arhivă și 1 GiB per container criptat;

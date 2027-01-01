@@ -14,7 +14,7 @@ public:
         std::vector<uint8_t> ciphertext;              // KEM ciphertext (ML-KEM or legacy Kyber)
         std::vector<uint8_t> public_key;              // KEM public key
         std::vector<uint8_t> encrypted_secret_key;    // AES encrypted secret key
-        std::vector<uint8_t> encrypted_password;      // Double encrypted password
+        std::vector<uint8_t> encrypted_password;      // Encrypted password (padded since v6)
         std::vector<uint8_t> secret_key_auth_tag;     // GCM tag for the secret key
         std::vector<uint8_t> password_auth_tag;       // GCM tag for the password
         uint32_t version = 0;                         // File format version
@@ -51,7 +51,8 @@ public:
 private:
     bool transaction_recovery_ready_ = false;
 
-    static const uint32_t CURRENT_VERSION = 5;         // Portable ML-KEM-768 format
+    static const uint32_t CURRENT_VERSION = 6;         // scrypt N=2^17, HKDF, authenticated header
+    static const uint32_t PORTABLE_V5_VERSION = 5;     // Portable ML-KEM-768 format, scrypt N=2^15
     static const uint32_t ML_KEM_VERSION = 4;          // Native-endian ML-KEM-768 format
     static const uint32_t AES_GCM_VERSION = 3;         // Legacy Kyber-768 + independent nonces
     static const uint32_t PREVIOUS_VERSION = 2;        // Legacy Kyber-768 + reused IV
@@ -60,23 +61,24 @@ private:
     static const size_t TAG_SIZE = 16;           // 128-bit authentication tag
     
     // Authenticated encryption used together with ML-KEM-768
-    std::vector<uint8_t> AESEncrypt(const std::vector<uint8_t>& data, const std::vector<uint8_t>& key, const std::vector<uint8_t>& iv, std::vector<uint8_t>& tag) const;
-    std::vector<uint8_t> AESDecrypt(const std::vector<uint8_t>& data, const std::vector<uint8_t>& key, const std::vector<uint8_t>& iv, const std::vector<uint8_t>& tag) const;
-    
-    // Key derivation from password + salt
-    std::vector<uint8_t> DeriveKey(const std::string& password, const std::vector<uint8_t>& salt) const;
+    std::vector<uint8_t> AESEncrypt(const std::vector<uint8_t>& data, const std::vector<uint8_t>& key,
+                                    const std::vector<uint8_t>& iv, std::vector<uint8_t>& tag,
+                                    const std::vector<uint8_t>& aad) const;
+    std::vector<uint8_t> AESDecrypt(const std::vector<uint8_t>& data, const std::vector<uint8_t>& key,
+                                    const std::vector<uint8_t>& iv, const std::vector<uint8_t>& tag,
+                                    const std::vector<uint8_t>& aad = {}) const;
     
     // Generate random bytes
     std::vector<uint8_t> GenerateRandomBytes(size_t length) const;
     
-    // Legacy support
-    std::vector<uint8_t> XOREncrypt(const std::string& data, const std::vector<uint8_t>& key) const;
     // File operations with enhanced security
     bool BuildEncryptedPassword(const std::string& password, EncryptedPassword& data) const;
     bool ValidateEncryptedPassword(const EncryptedPassword& data,
                                    const std::string& password) const;
     bool EncodeEncryptedData(const EncryptedPassword& data,
                              std::vector<uint8_t>& encoded) const;
+    // Replace an authenticated older user file with the current format.
+    bool MigrateUserFile(const std::string& username, const std::string& password) const;
     bool SaveEncryptedData(const std::string& username, const EncryptedPassword& data) const;
     EncryptedPassword LoadEncryptedData(const std::string& username) const;
     

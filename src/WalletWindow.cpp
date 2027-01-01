@@ -136,6 +136,7 @@ void WalletWindow::OpenChangePassword() {
     SecureMemory::Cleanse(newPasswordBuffer);
     SecureMemory::Cleanse(confirmPasswordBuffer);
     showChangePasswordDialog = true;
+    focusChangePassword = true;
 }
 
 void WalletWindow::HandleShortcuts() {
@@ -155,6 +156,22 @@ void WalletWindow::HandleShortcuts() {
 }
 
 void WalletWindow::DrawAbout() {
+    if (showPasswordChanged) {
+        ImGui::OpenPopup("Password Changed");
+        showPasswordChanged = false;
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("Password Changed", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The master password was changed.");
+        ImGui::TextUnformatted("Use the new password at the next login.");
+        ImGui::Spacing();
+        if (ImGui::Button("OK", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
     if (showAbout) {
         ImGui::OpenPopup("About PQC Wallet");
         showAbout = false;
@@ -330,6 +347,16 @@ void WalletWindow::Draw(unsigned int dockspaceId) {
     // Database Manager window
     if (databaseManagerWindow) {
         databaseManagerWindow->render();
+        switch (databaseManagerWindow->takeRequest()) {
+            case DatabaseManagerWindow::Request::ChangeMasterPassword:
+                OpenChangePassword();
+                break;
+            case DatabaseManagerWindow::Request::About:
+                showAbout = true;
+                break;
+            case DatabaseManagerWindow::Request::None:
+                break;
+        }
     }
 }
 
@@ -858,7 +885,7 @@ void WalletWindow::ShowCreateArchiveDialog() {
     const auto& metrics = Settings::Metrics();
     static std::string errorMessage;
 
-    ImGui::SetNextWindowSize(ImVec2(480.0f, 310.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Settings::DialogSize(480.0f, 310.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
                             ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
@@ -898,7 +925,7 @@ void WalletWindow::ShowCreateArchiveDialog() {
         }
 
         const float footerY = ImGui::GetWindowHeight() - metrics.windowPadding -
-                              metrics.buttonHeight;
+                              std::max(metrics.buttonHeight, ImGui::GetFrameHeight());
         if (ImGui::GetCursorPosY() < footerY) {
             ImGui::SetCursorPosY(footerY);
         }
@@ -962,7 +989,7 @@ void WalletWindow::ShowRenameArchiveDialog() {
     const auto themeColors = settings.GetThemeColors();
     const auto& metrics = Settings::Metrics();
 
-    ImGui::SetNextWindowSize(ImVec2(480.0f, 330.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Settings::DialogSize(480.0f, 330.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(
         ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f,
                ImGui::GetIO().DisplaySize.y * 0.5f),
@@ -992,7 +1019,7 @@ void WalletWindow::ShowRenameArchiveDialog() {
         }
 
         const float buttonY = ImGui::GetWindowHeight() - metrics.windowPadding -
-                              metrics.buttonHeight;
+                              std::max(metrics.buttonHeight, ImGui::GetFrameHeight());
         if (ImGui::GetCursorPosY() < buttonY) {
             ImGui::SetCursorPosY(buttonY);
         }
@@ -1175,10 +1202,14 @@ void WalletWindow::DrawFontSettings() {
 }
 
 void WalletWindow::ShowChangePasswordDialog() {
-    ImGui::SetNextWindowSize(ImVec2(540.0f, 480.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Settings::DialogSize(540.0f, 480.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     
+    if (focusChangePassword) {
+        ImGui::SetNextWindowFocus();
+        focusChangePassword = false;
+    }
     if (ImGui::Begin("Change User Password", &showChangePasswordDialog, 
                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         
@@ -1284,6 +1315,7 @@ void WalletWindow::ShowChangePasswordDialog() {
                         SecureMemory::Cleanse(newPasswordBuffer);
                         SecureMemory::Cleanse(confirmPasswordBuffer);
                         showChangePasswordDialog = false;
+                        showPasswordChanged = true;
 
                         std::cout << "Password changed successfully for user: "
                                   << currentUser << std::endl;

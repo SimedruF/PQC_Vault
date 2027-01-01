@@ -10,14 +10,16 @@ Dear ImGui, GLFW, and OpenGL. Cryptographic operations use OpenSSL and liboqs.
 
 ## Current security design
 
-- New user records use ML-KEM-768, scrypt (`N=32768`, `r=8`, `p=1`), and
-  AES-256-GCM with independent 96-bit nonces.
-- The portable user format is currently version 5. Authenticated legacy formats
+- New user records use ML-KEM-768, scrypt (`N=131072`, `r=8`, `p=1`),
+  HKDF-SHA256, and AES-256-GCM with independent 96-bit nonces.
+- The portable user format is currently version 6. Authenticated legacy formats
   are migrated to the current ML-KEM format after a successful login.
-- Archive format version 2 uses scrypt and AES-256-GCM with authenticated,
+- Archive format version 3 uses scrypt and AES-256-GCM with authenticated,
   versioned metadata.
-- Encrypted database format version 2 and backup format version 1 use scrypt and
-  AES-256-GCM.
+- Encrypted database format version 3 and backup format version 2 use scrypt and
+  AES-256-GCM. Version 2 archives and databases are migrated after successful
+  authentication; version 1 backups remain restorable. Older application versions
+  cannot read the new formats.
 - Sensitive writes use atomic replacement and transactional file batches where
   applicable. Path and container validation are covered by dedicated tests.
 - Sensitive buffers use explicit cleanup helpers where the implementation can
