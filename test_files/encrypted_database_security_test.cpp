@@ -121,6 +121,71 @@ int main() {
         success &= Expect(loadedRecord.email == record.email && loadedRecord.website == record.website,
                           "preserve record through encrypted round-trip");
 
+        // Editing an existing record
+        {
+            const fs::path editPath = testRoot / "edit.pqc";
+            EncryptedDatabase editable(editPath.string(), password);
+            success &= Expect(editable.initialize() && editable.addUser(MakeRecord("bob")) &&
+                              editable.addUser(MakeRecord("carol")), "prepare records for editing");
+
+            auto edited = MakeRecord("bob");
+            edited.email = "new@example.test";
+            success &= Expect(editable.generateSalt(edited.salt) &&
+                              editable.hashPassword("new secret", edited.salt,
+                                                    edited.encrypted_password),
+                              "hash replacement credential");
+            success &= Expect(editable.updateUser("bob", edited), "update record");
+
+            auto renamed = edited;
+            renamed.username = "robert";
+            const std::vector<uint8_t> beforeRename = ReadAll(editPath);
+            AtomicFile::Testing::FailNextWriteBeforeReplace();
+            success &= Expect(!editable.updateUser("bob", renamed), "simulate interrupted rename");
+            EncryptedDatabase::UserRecord found;
+            success &= Expect(ReadAll(editPath) == beforeRename && editable.getUser("bob", found) &&
+                              !editable.getUser("robert", found),
+                              "interrupted rename keeps the original record");
+
+            auto collision = edited;
+            collision.username = "carol";
+            success &= Expect(!editable.updateUser("bob", collision),
+                              "refuse a rename that overwrites another record");
+            auto unnamed = edited;
+            unnamed.username.clear();
+            success &= Expect(!editable.updateUser("bob", unnamed), "refuse an empty username");
+            success &= Expect(!editable.updateUser("nobody", MakeRecord("nobody")),
+                              "refuse to update a missing record");
+
+            for (const std::string unsafe : {"a\"b", "a{b", "a}b", "a\\", "a\nb"}) {
+                auto update = edited;
+                update.email = unsafe;
+                auto addition = MakeRecord("dave");
+                addition.website = unsafe;
+                auto badName = edited;
+                badName.username = unsafe;
+                success &= Expect(!editable.updateUser("bob", update) &&
+                                  !editable.updateUser("bob", badName) &&
+                                  !editable.addUser(addition),
+                                  "refuse characters that would corrupt the payload");
+            }
+            success &= Expect(ReadAll(editPath) == beforeRename,
+                              "refused edits do not modify the database file");
+            success &= Expect(editable.updateUser("bob", renamed), "rename record");
+
+            EncryptedDatabase reopened(editPath.string(), password);
+            success &= Expect(reopened.initialize() && reopened.getAllUsernames().size() == 2,
+                              "reopen edited database with all records");
+            success &= Expect(!reopened.getUser("bob", found) && reopened.getUser("robert", found) &&
+                              found.username == "robert" && found.email == "new@example.test" &&
+                              found.created_at == "100" && found.last_login == "200",
+                              "persist rename and keep unedited fields");
+            success &= Expect(reopened.verifyCredentials("robert", "new secret") &&
+                              !reopened.verifyCredentials("robert", "old secret"),
+                              "persist replacement credential");
+            success &= Expect(reopened.getUser("carol", found) &&
+                              found.email == "carol@example.test", "keep other records unchanged");
+        }
+
         const std::string newPassword = "new database master password";
         success &= Expect(validReader.changeMasterPassword(password, newPassword),
                           "re-encrypt database under new master password");

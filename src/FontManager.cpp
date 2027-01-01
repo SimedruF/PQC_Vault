@@ -2,6 +2,32 @@
 #include <iostream>
 #include <fstream>
 #include <filesystem>
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+
+namespace {
+
+// ImGui asserts on data that is not a font (for example, an HTML error page
+// saved as .ttf), so check the file signature before handing it over.
+bool HasFontSignature(const std::string& path) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) {
+        return false;
+    }
+    std::ifstream file(path, std::ios::binary);
+    char signature[4] = {};
+    if (!file.read(signature, sizeof(signature))) {
+        return false;
+    }
+    static constexpr char trueType[4] = {0, 1, 0, 0};
+    return std::memcmp(signature, trueType, 4) == 0 ||
+           std::memcmp(signature, "true", 4) == 0 ||
+           std::memcmp(signature, "OTTO", 4) == 0 ||
+           std::memcmp(signature, "ttcf", 4) == 0;
+}
+
+} // namespace
 
 FontManager::FontManager() : m_currentFontName("Default"), m_isInitialized(false) {
 }
@@ -20,25 +46,14 @@ bool FontManager::Initialize() {
     // Load default fonts first
     LoadDefaultFonts();
     
-    // Try to find and load system fonts
-    auto systemFonts = FindSystemFonts();
-    for (const auto& fontPath : systemFonts) {
-        std::string fontName = std::filesystem::path(fontPath).stem().string();
-        LoadFont(fontName, fontPath, 16.0f);
-    }
-    
-    // Try to load local fonts from fonts/ directory
-    std::vector<std::string> localFonts = {
-        "./fonts/DejaVuSans.ttf",
-        "./fonts/Roboto-Regular.ttf",
-        "./fonts/OpenSans-Regular.ttf",
-        "./fonts/SourceSansPro-Regular.ttf"
-    };
-    
-    for (const auto& fontPath : localFonts) {
-        if (std::filesystem::exists(fontPath)) {
-            std::string fontName = std::filesystem::path(fontPath).stem().string();
-            LoadFont(fontName, fontPath, 16.0f);
+    // Local fonts take precedence over system fonts with the same name
+    std::vector<std::string> fontPaths = FindLocalFonts();
+    const auto systemFonts = FindSystemFonts();
+    fontPaths.insert(fontPaths.end(), systemFonts.begin(), systemFonts.end());
+    for (const auto& fontPath : fontPaths) {
+        const std::string fontName = std::filesystem::path(fontPath).stem().string();
+        if (m_fonts.find(fontName) == m_fonts.end()) {
+            LoadFont(fontName, fontPath, DefaultFontSize);
         }
     }
     
@@ -59,6 +74,11 @@ bool FontManager::LoadFont(const std::string& name, const std::string& path, flo
     // Check if font file exists
     if (!std::filesystem::exists(path)) {
         std::cout << "Font file not found: " << path << std::endl;
+        return false;
+    }
+    
+    if (!HasFontSignature(path)) {
+        std::cout << "Ignoring invalid font file: " << path << std::endl;
         return false;
     }
     
@@ -91,6 +111,9 @@ bool FontManager::SetActiveFont(const std::string& name) {
     
     // Set the font as current
     ImGui::GetIO().FontDefault = it->second.font;
+    // Fonts are rasterized on demand, so only the base size has to change.
+    // ImGui applies this value at the start of the next frame.
+    ImGui::GetStyle()._NextFrameFontSizeBase = it->second.size;
     m_currentFontName = name;
     
     std::cout << "Active font set to: " << name << std::endl;
@@ -123,40 +146,41 @@ bool FontManager::ChangeFontSize(float newSize) {
         return false;
     }
     
-    // Reload the font with new size
-    std::string path = it->second.path;
-    bool isDefault = it->second.isDefault;
-    
-    // Remove old font (ImGui will handle cleanup)
-    m_fonts.erase(it);
-    
-    // Load with new size
-    if (isDefault) {
-        // For default font, create a new config
-        ImFontConfig fontConfig;
-        fontConfig.SizePixels = newSize;
-        ImFont* font = ImGui::GetIO().Fonts->AddFontDefault(&fontConfig);
-        
-        FontInfo fontInfo;
-        fontInfo.font = font;
-        fontInfo.path = "default";
-        fontInfo.size = newSize;
-        fontInfo.isDefault = true;
-        
-        m_fonts[m_currentFontName] = fontInfo;
-    } else {
-        return LoadFont(m_currentFontName, path, newSize);
-    }
-    
-    // Rebuild font atlas
-    ImGui::GetIO().Fonts->Build();
-    
-    // Set as active again
+    it->second.size = std::clamp(newSize, MinFontSize, MaxFontSize);
     return SetActiveFont(m_currentFontName);
 }
 
+bool FontManager::SelectPreferredFont() {
+    for (const char* name : {"DejaVuSans", "Roboto-Regular", "Default Large"}) {
+        if (m_fonts.find(name) != m_fonts.end()) {
+            return SetActiveFont(name);
+        }
+    }
+    return false;
+}
+
 void FontManager::ResetToDefault() {
-    SetActiveFont("Default");
+    if (SelectPreferredFont()) {
+        ChangeFontSize(DefaultFontSize);
+    }
+}
+
+std::vector<std::string> FontManager::FindLocalFonts() {
+    std::vector<std::string> localFonts;
+    std::error_code error;
+    std::filesystem::directory_iterator entry("./fonts", error);
+    const std::filesystem::directory_iterator end;
+    while (!error && entry != end) {
+        std::string extension = entry->path().extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (extension == ".ttf" || extension == ".otf") {
+            localFonts.push_back(entry->path().string());
+        }
+        entry.increment(error);
+    }
+    std::sort(localFonts.begin(), localFonts.end());
+    return localFonts;
 }
 
 std::vector<std::string> FontManager::FindSystemFonts() {
@@ -201,8 +225,9 @@ std::vector<std::string> FontManager::FindSystemFonts() {
 }
 
 void FontManager::LoadDefaultFonts() {
-    // Load ImGui's default font
-    ImFont* defaultFont = ImGui::GetIO().Fonts->AddFontDefault();
+    // Select the bitmap font explicitly: AddFontDefault() picks by font size, and
+    // ImGui asserts if activating a larger font later changes that choice.
+    ImFont* defaultFont = ImGui::GetIO().Fonts->AddFontDefaultBitmap();
     
     FontInfo fontInfo;
     fontInfo.font = defaultFont;
@@ -215,7 +240,7 @@ void FontManager::LoadDefaultFonts() {
     // Load larger default font
     ImFontConfig fontConfig;
     fontConfig.SizePixels = 16.0f;
-    ImFont* largeFont = ImGui::GetIO().Fonts->AddFontDefault(&fontConfig);
+    ImFont* largeFont = ImGui::GetIO().Fonts->AddFontDefaultBitmap(&fontConfig);
     
     FontInfo largeFontInfo;
     largeFontInfo.font = largeFont;

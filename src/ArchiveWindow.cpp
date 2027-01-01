@@ -65,11 +65,45 @@ void ArchiveWindow::Render() {
     // Get theme-appropriate colors
     Settings& settings = Settings::Instance();
     
-    ImGui::SetNextWindowSize(ImVec2(800, 600), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Secure Archive", &m_isVisible, ImGuiWindowFlags_MenuBar)) {
+    Settings::PrepareFloatingWindow(ImVec2(800.0f, 600.0f));
+    const bool windowOpen =
+        ImGui::Begin("Secure Archive", &m_isVisible, ImGuiWindowFlags_MenuBar);
+    Settings::KeepWindowInViewport();
+    if (!windowOpen) {
         FileDropQueue::Clear();
         ImGui::End();
         return;
+    }
+    
+    const auto saveArchive = [this]() {
+        if (m_archive->SaveArchive()) {
+            SetStatusMessage("Archive saved successfully!");
+        } else {
+            SetStatusMessage("Failed to save archive!", 5.0f);
+        }
+    };
+    const auto verifyIntegrity = [this]() {
+        if (m_archive->VerifyIntegrity()) {
+            SetStatusMessage("Archive integrity verified!");
+        } else {
+            SetStatusMessage("Archive integrity check failed!", 5.0f);
+        }
+    };
+
+    // Shortcuts apply only while this window is focused and no dialog is open.
+    if (m_archive && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId |
+                                                ImGuiPopupFlags_AnyPopupLevel)) {
+        const bool fileSelected = m_selectedFile >= 0 &&
+            m_selectedFile < static_cast<int>(m_fileList.size());
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A)) m_showAddFileDialog = true;
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_E) && fileSelected) m_showExtractDialog = true;
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)) saveArchive();
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V)) verifyIntegrity();
+        if (ImGui::Shortcut(ImGuiKey_F5)) RefreshFileList();
+        if (ImGui::Shortcut(ImGuiKey_Delete) && fileSelected) {
+            m_filePendingRemoval = m_fileList[m_selectedFile].name;
+            m_openRemoveConfirmation = true;
+        }
     }
     
     // Menu bar
@@ -88,18 +122,10 @@ void ArchiveWindow::Render() {
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Save Archive", "Ctrl+S")) {
-                if (m_archive->SaveArchive()) {
-                    SetStatusMessage("Archive saved successfully!");
-                } else {
-                    SetStatusMessage("Failed to save archive!", 5.0f);
-                }
+                saveArchive();
             }
             if (ImGui::MenuItem("Verify Integrity", "Ctrl+V")) {
-                if (m_archive->VerifyIntegrity()) {
-                    SetStatusMessage("Archive integrity verified!");
-                } else {
-                    SetStatusMessage("Archive integrity check failed!", 5.0f);
-                }
+                verifyIntegrity();
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Reset Archive", nullptr)) {
@@ -939,7 +965,7 @@ void ArchiveWindow::ShowFileViewer() {
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(themeColors.accentText[0] * 1.4f, themeColors.accentText[1] * 1.4f, themeColors.accentText[2] * 1.4f, 1.0f));
             Settings::PushBlackButtonText();
             
-            if (ImGui::Button("[C] Copy All Text", ImVec2(160, 0))) {
+            if (ImGui::Button("Copy All Text", ImVec2(160, 0))) {
                 ImGui::SetClipboardText(text.c_str());
                 SetStatusMessage("Text copied to clipboard!", 2.0f);
             }

@@ -399,6 +399,49 @@ const Settings::GuiMetrics& Settings::Metrics() {
     return metrics;
 }
 
+void Settings::PrepareFloatingWindow(const ImVec2& preferredSize) {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float margin = Metrics().windowPadding;
+    const ImVec2 available(std::max(100.0f, viewport->WorkSize.x - margin * 2.0f),
+                           std::max(100.0f, viewport->WorkSize.y - margin * 2.0f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(preferredSize.x, available.x),
+                                    std::min(preferredSize.y, available.y)),
+                             ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(100.0f, 30.0f), available);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+}
+
+void Settings::KeepWindowInViewport() {
+    if (ImGui::IsWindowDocked()) {
+        return;
+    }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImVec2 position = ImGui::GetWindowPos();
+    const ImVec2 size = ImGui::GetWindowSize();
+    const float maximumX = viewport->WorkPos.x + viewport->WorkSize.x - size.x;
+    const float maximumY = viewport->WorkPos.y + viewport->WorkSize.y - size.y;
+    const ImVec2 corrected(
+        std::max(viewport->WorkPos.x, std::min(position.x, maximumX)),
+        std::max(viewport->WorkPos.y, std::min(position.y, maximumY)));
+    if (corrected.x != position.x || corrected.y != position.y) {
+        ImGui::SetWindowPos(corrected);
+    }
+}
+
+float Settings::ButtonWidth(const char* label, float minimumWidth) {
+    return std::max(minimumWidth, ImGui::CalcTextSize(label, nullptr, true).x +
+                                      Metrics().framePaddingX * 2.0f);
+}
+
+static constexpr float ButtonIconSize = 16.0f;
+
+float Settings::IconButtonWidth(const char* label, float minimumWidth) {
+    return std::max(minimumWidth, ImGui::CalcTextSize(label).x + ButtonIconSize +
+                                      Metrics().itemInnerSpacing + Metrics().framePaddingX);
+}
+
 bool Settings::Button(const char* label, ButtonVariant variant,
                       float width, float height) const {
     const bool light = theme == "Light";
@@ -449,20 +492,20 @@ bool Settings::Button(const char* label, ButtonVariant variant,
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hovered);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, active);
     ImGui::PushStyleColor(ImGuiCol_Text, textColor);
-    const float resolvedHeight = height > 0.0f ? height : Metrics().buttonHeight;
-    const bool pressed = ImGui::Button(label, ImVec2(width, resolvedHeight));
+    const float resolvedHeight = std::max(
+        height > 0.0f ? height : Metrics().buttonHeight, ImGui::GetFrameHeight());
+    const float resolvedWidth = width > 0.0f ? ButtonWidth(label, width) : width;
+    const bool pressed = ImGui::Button(label, ImVec2(resolvedWidth, resolvedHeight));
     ImGui::PopStyleColor(4);
     return pressed;
 }
 
 bool Settings::IconButton(const char* label, UiIcon icon, ButtonVariant variant,
                           float width, float height) const {
-    const float iconSize = 16.0f;
+    const float iconSize = ButtonIconSize;
     const float gap = Metrics().itemInnerSpacing;
     const ImVec2 textSize = ImGui::CalcTextSize(label);
-    const float resolvedWidth = width > 0.0f
-        ? width
-        : textSize.x + iconSize + gap + Metrics().framePaddingX * 2.0f;
+    const float resolvedWidth = IconButtonWidth(label, width);
     const float resolvedHeight = height > 0.0f ? height : Metrics().buttonHeight;
     const std::string hiddenLabel = std::string("##iconButton_") + label;
     const bool pressed = Button(hiddenLabel.c_str(), variant,

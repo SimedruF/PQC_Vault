@@ -96,7 +96,16 @@ public:
     ThemeColors GetThemeColors() const;
     static const GuiMetrics& Metrics();
 
-    // Common button renderer. A width of zero uses the content width.
+    // Floating windows: call Prepare before ImGui::Begin() and Keep right after it,
+    // so the window always fits inside the application window.
+    static void PrepareFloatingWindow(const ImVec2& preferredSize);
+    static void KeepWindowInViewport();
+
+    // Width that fits the label at the current font size, at least minimumWidth.
+    static float ButtonWidth(const char* label, float minimumWidth = 0.0f);
+    static float IconButtonWidth(const char* label, float minimumWidth = 0.0f);
+
+    // Common button renderer. Widths grow when the label needs more room. A width of zero uses the content width.
     bool Button(const char* label, ButtonVariant variant = ButtonVariant::Secondary,
                 float width = 0.0f, float height = 0.0f) const;
     bool IconButton(const char* label, UiIcon icon,

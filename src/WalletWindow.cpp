@@ -9,6 +9,16 @@
 #include <filesystem>
 #include <algorithm> // for std::find
 
+namespace {
+
+void TextDisabledWrapped(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+}
+
+} // namespace
+
 WalletWindow::WalletWindow() : shouldClose(false), showSettings(false), showArchive(false), 
                                showCreateArchiveDialog(false), showRenameArchiveDialog(false),
                                showFontSettings(false),
@@ -108,13 +118,79 @@ void WalletWindow::SetFontManager(FontManager* fontManager) {
     }
 }
 
-void WalletWindow::Draw() {
-    // Configure window for docking compatibility
-    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize, ImGuiCond_FirstUseEver);
-    
-    // Allow docking but keep window functional
-    ImGuiWindowFlags window_flags = ImGuiWindowFlags_MenuBar;
+void WalletWindow::OpenArchiveWindow() {
+    if (archiveWindow) {
+        archiveWindow->Show();
+    }
+}
+
+void WalletWindow::OpenSettings() {
+    if (!showSettings) {
+        LoadSettingsToUI(); // Discard edits left unsaved when the window was closed
+        showSettings = true;
+    }
+}
+
+void WalletWindow::OpenChangePassword() {
+    SecureMemory::Cleanse(oldPasswordBuffer);
+    SecureMemory::Cleanse(newPasswordBuffer);
+    SecureMemory::Cleanse(confirmPasswordBuffer);
+    showChangePasswordDialog = true;
+}
+
+void WalletWindow::HandleShortcuts() {
+    // Modal dialogs keep the keyboard for themselves.
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        return;
+    }
+    // Global routing yields to text fields and to the focused archive window.
+    const auto pressed = [](ImGuiKey key) {
+        return ImGui::Shortcut(ImGuiMod_Ctrl | key, ImGuiInputFlags_RouteGlobal);
+    };
+    if (pressed(ImGuiKey_A)) OpenArchiveWindow();
+    if (pressed(ImGuiKey_P) && !showChangePasswordDialog) OpenChangePassword();
+    if (pressed(ImGuiKey_S)) OpenSettings();
+    if (pressed(ImGuiKey_F)) showFontSettings = true;
+    if (pressed(ImGuiKey_L)) RequestLogout();
+}
+
+void WalletWindow::DrawAbout() {
+    if (showAbout) {
+        ImGui::OpenPopup("About PQC Wallet");
+        showAbout = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("About PQC Wallet", nullptr,
+                               ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::TextWrapped("Experimental desktop vault for encrypted archives and passwords.");
+        ImGui::Spacing();
+        ImGui::TextWrapped("Account: ML-KEM-768, scrypt and AES-256-GCM");
+        ImGui::TextWrapped("Archives and database: scrypt and AES-256-GCM");
+        ImGui::Spacing();
+        TextDisabledWrapped("This application has not been independently audited. "
+                            "Protection depends on a strong master password.");
+        ImGui::Spacing();
+        if (Settings::Instance().Button("Close", Settings::ButtonVariant::Secondary, 120.0f) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void WalletWindow::Draw(unsigned int dockspaceId) {
+    HandleShortcuts();
+    if (shouldClose) {
+        return;
+    }
+
+    // Fill the application window and stay behind the floating windows, while
+    // still allowing other windows to be docked next to this one.
+    ImGui::SetNextWindowDockID(dockspaceId, ImGuiCond_Always);
+    const ImGuiWindowFlags window_flags =
+        ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoCollapse;
     
     if (ImGui::Begin("PQC Wallet", nullptr, window_flags)) {
         
@@ -122,17 +198,11 @@ void WalletWindow::Draw() {
         if (ImGui::BeginMenuBar()) {
             if (ImGui::BeginMenu("File")) {
                 if (ImGui::MenuItem("Secure Archive", "Ctrl+A")) {
-                    if (archiveWindow) {
-                        archiveWindow->Show();
-                    }
+                    OpenArchiveWindow();
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Change Password", "Ctrl+P")) {
-                    showChangePasswordDialog = true;
-                    // Clear password buffers when opening dialog
-                    SecureMemory::Cleanse(oldPasswordBuffer);
-                    SecureMemory::Cleanse(newPasswordBuffer);
-                    SecureMemory::Cleanse(confirmPasswordBuffer);
+                    OpenChangePassword();
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Logout", "Ctrl+L")) {
@@ -143,7 +213,7 @@ void WalletWindow::Draw() {
             
             if (ImGui::BeginMenu("View")) {
                 if (ImGui::MenuItem("Settings", "Ctrl+S")) {
-                    showSettings = true;
+                    OpenSettings();
                 }
                 if (ImGui::MenuItem("Font Settings", "Ctrl+F")) {
                     showFontSettings = true;
@@ -153,11 +223,11 @@ void WalletWindow::Draw() {
             
             if (ImGui::BeginMenu("Help")) {
                 if (ImGui::MenuItem("Settings Info")) {
-                    showSettings = true;
+                    OpenSettings();
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("About")) {
-                    // Show about dialog
+                    showAbout = true;
                 }
                 ImGui::EndMenu();
             }
@@ -178,15 +248,16 @@ void WalletWindow::Draw() {
         
         ImGui::PushStyleColor(ImGuiCol_ChildBg, topBarBg);
         const auto& metrics = Settings::Metrics();
-        const float topBarHeight = metrics.buttonHeight + metrics.windowPadding * 2.0f;
-        if (ImGui::BeginChild("TopBar", ImVec2(0, topBarHeight), true)) {
+        const float topBarHeight = std::max(metrics.buttonHeight, ImGui::GetFrameHeight()) + metrics.windowPadding * 2.0f;
+        if (ImGui::BeginChild("TopBar", ImVec2(0, topBarHeight), true,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
             const float rowY = (ImGui::GetWindowHeight() - metrics.buttonHeight) * 0.5f;
             ImGui::SetCursorPosY(rowY);
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted("PQC Wallet");
 
-            const float settingsWidth = 82.0f;
-            const float logoutWidth = 82.0f;
+            const float settingsWidth = Settings::ButtonWidth("Settings", 82.0f);
+            const float logoutWidth = Settings::ButtonWidth("Logout", 82.0f);
             const std::string userLabel = "User: " + currentUser;
             const float rightGroupWidth = ImGui::CalcTextSize(userLabel.c_str()).x +
                 settingsWidth + logoutWidth + metrics.itemSpacing * 2.0f;
@@ -198,11 +269,11 @@ void WalletWindow::Draw() {
             ImGui::TextUnformatted(userLabel.c_str());
             ImGui::SameLine();
 
-            if (topBarSettings.Button("Settings", Settings::ButtonVariant::Ghost, 82.0f)) {
-                showSettings = true;
+            if (topBarSettings.Button("Settings", Settings::ButtonVariant::Ghost, settingsWidth)) {
+                OpenSettings();
             }
             ImGui::SameLine();
-            if (topBarSettings.Button("Logout", Settings::ButtonVariant::Danger, 82.0f)) {
+            if (topBarSettings.Button("Logout", Settings::ButtonVariant::Danger, logoutWidth)) {
                 RequestLogout();
             }
         }
@@ -210,7 +281,9 @@ void WalletWindow::Draw() {
         ImGui::PopStyleColor();
         
         // Main workspace: fixed navigation sidebar and responsive content.
-        if (ImGui::BeginChild("Sidebar", ImVec2(metrics.sidebarWidth, 0), true)) {
+        const float sidebarWidth = metrics.sidebarWidth *
+            std::max(1.0f, ImGui::GetFontSize() / FontManager::DefaultFontSize);
+        if (ImGui::BeginChild("Sidebar", ImVec2(sidebarWidth, 0), true)) {
             DrawSidebar();
         }
         ImGui::EndChild();
@@ -222,6 +295,8 @@ void WalletWindow::Draw() {
         ImGui::EndChild();
     }
     ImGui::End();
+    
+    DrawAbout();
     
     // Modal windows
     if (showSettings) {
@@ -281,6 +356,7 @@ void WalletWindow::DrawSidebar() {
     ImGui::Spacing();
     ImGui::TextDisabled("NAVIGATION");
 
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
     ImGui::Selectable("Archives", true, ImGuiSelectableFlags_None,
                       ImVec2(0.0f, metrics.buttonHeight));
 
@@ -293,18 +369,20 @@ void WalletWindow::DrawSidebar() {
 
     if (ImGui::Selectable("Settings", false, ImGuiSelectableFlags_None,
                           ImVec2(0.0f, metrics.buttonHeight))) {
-        showSettings = true;
+        OpenSettings();
     }
 
     if (ImGui::Selectable("Appearance", false, ImGuiSelectableFlags_None,
                           ImVec2(0.0f, metrics.buttonHeight))) {
         showFontSettings = true;
     }
+    ImGui::PopStyleVar();
 
     ImGui::Spacing();
     ImGui::Separator();
 
-    const float statusY = ImGui::GetWindowHeight() - 58.0f;
+    const float statusY = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y -
+        ImGui::GetTextLineHeightWithSpacing() * 2.0f;
     if (ImGui::GetCursorPosY() < statusY) {
         ImGui::SetCursorPosY(statusY);
     }
@@ -325,8 +403,11 @@ void WalletWindow::DrawMainContent() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(accent, "Your archives");
 
-    const float actionWidth = 136.0f + 100.0f + metrics.itemSpacing;
-    const bool compactHeader = ImGui::GetContentRegionAvail().x < 430.0f;
+    const float newArchiveWidth = Settings::IconButtonWidth("New archive", 136.0f);
+    const float refreshWidth = Settings::IconButtonWidth("Refresh", 100.0f);
+    const float actionWidth = newArchiveWidth + refreshWidth + metrics.itemSpacing;
+    const bool compactHeader = ImGui::GetContentRegionAvail().x <
+        actionWidth + ImGui::CalcTextSize("Your archives").x + metrics.windowPadding * 2.0f;
     if (!compactHeader) {
         ImGui::SameLine();
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
@@ -334,16 +415,18 @@ void WalletWindow::DrawMainContent() {
     }
 
     if (settings.IconButton("New archive", Settings::UiIcon::Archive,
-                            Settings::ButtonVariant::Primary, 136.0f)) {
+                            Settings::ButtonVariant::Primary, newArchiveWidth)) {
         CreateNewArchive();
     }
     ImGui::SameLine();
     if (settings.IconButton("Refresh", Settings::UiIcon::Archive,
-                            Settings::ButtonVariant::Ghost, 100.0f)) {
+                            Settings::ButtonVariant::Ghost, refreshWidth)) {
         LoadUserArchives();
     }
 
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(secondary, "Select an archive, or double-click its card to open it.");
+    ImGui::PopTextWrapPos();
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -375,14 +458,17 @@ void WalletWindow::DrawMainContent() {
     const float availableWidth = ImGui::GetContentRegionAvail().x;
     const int columnCount = std::max(1, static_cast<int>(
         (availableWidth + metrics.itemSpacing) /
-        (metrics.archiveCardMinWidth + metrics.itemSpacing)));
+        (metrics.archiveCardMinWidth *
+             std::max(1.0f, ImGui::GetFontSize() / FontManager::DefaultFontSize) +
+         metrics.itemSpacing)));
     const float cardWidth = (availableWidth -
         metrics.itemSpacing * static_cast<float>(columnCount - 1)) /
         static_cast<float>(columnCount);
     const ImGuiStyle& style = ImGui::GetStyle();
     const float cardHeight = std::max(metrics.archiveCardHeight,
         style.WindowPadding.y * 2.0f + ImGui::GetTextLineHeight() * 2.0f +
-        style.ItemSpacing.y * 3.0f + metrics.buttonHeight);
+        style.ItemSpacing.y * 3.0f +
+        std::max(metrics.buttonHeight, ImGui::GetFrameHeight()));
     int archiveToOpen = -1;
 
     for (size_t i = 0; i < userArchives.size(); ++i) {
@@ -419,7 +505,7 @@ void WalletWindow::DrawMainContent() {
             }
 
             const float actionY = ImGui::GetWindowHeight() - style.WindowPadding.y -
-                                  metrics.buttonHeight;
+                                  std::max(metrics.buttonHeight, ImGui::GetFrameHeight());
             const float separatorY = actionY - style.ItemSpacing.y;
             const ImVec2 windowPos = ImGui::GetWindowPos();
             ImGui::GetWindowDrawList()->AddLine(
@@ -430,7 +516,7 @@ void WalletWindow::DrawMainContent() {
 
             ImGui::SetCursorPosY(actionY);
             const float actionWidth = ImGui::GetContentRegionAvail().x;
-            const float renameWidth = 100.0f;
+            const float renameWidth = Settings::IconButtonWidth("Rename", 100.0f);
             const float openWidth = std::max(70.0f,
                 actionWidth - renameWidth - style.ItemSpacing.x);
             bool actionHovered = false;
@@ -501,22 +587,21 @@ void WalletWindow::DrawMainContent() {
 // Funcția DrawTransactions a fost eliminată deoarece această funcționalitate nu este implementată
 
 void WalletWindow::DrawSettings() {
-    ImGui::SetNextWindowSize(ImVec2(500, 450), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f), 
-                           ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    Settings::PrepareFloatingWindow(ImVec2(580.0f, 520.0f));
     
-    if (ImGui::Begin("Application Settings", &showSettings, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::Begin("Application Settings", &showSettings, ImGuiWindowFlags_None)) {
+        Settings::KeepWindowInViewport();
         
         // Get theme-appropriate colors
         Settings& settings = Settings::Instance();
         auto themeColors = settings.GetThemeColors();
         
-        ImGui::TextColored(ImVec4(themeColors.accentText[0], themeColors.accentText[1], themeColors.accentText[2], themeColors.accentText[3]), "[GEAR] PQC Wallet Configuration");
+        ImGui::TextColored(ImVec4(themeColors.accentText[0], themeColors.accentText[1], themeColors.accentText[2], themeColors.accentText[3]), "PQC Wallet configuration");
         ImGui::Separator();
         ImGui::Spacing();
         
         // Notification Settings
-        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "🔔 Notifications");
+        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Notifications");
         ImGui::Checkbox("Enable notifications", &tempEnableNotifications);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Show system notifications for important events");
@@ -527,30 +612,30 @@ void WalletWindow::DrawSettings() {
         ImGui::Spacing();
         
         // Backup Settings
-        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "[SAVE] Backup & Recovery");
+        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Backup & recovery");
         ImGui::BeginDisabled(true);
         ImGui::Checkbox("Automatic backup (requires OS keychain)", &tempEnableAutoBackup);
         ImGui::Text("Backup retention (days):");
         ImGui::SliderInt("##backupDays", &tempBackupRetentionDays, 1, 365, "%d days");
         ImGui::EndDisabled();
-        ImGui::TextDisabled("Manual encrypted database backup is available in Database Manager.");
+        TextDisabledWrapped("Manual encrypted database backup is available in Password vault, under Database.");
         
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
         
         // Security Settings
-        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "[SHIELD] Encryption");
+        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Encryption");
         ImGui::TextWrapped("Account: ML-KEM-768, scrypt and AES-256-GCM");
         ImGui::TextWrapped("Archives and database: scrypt and AES-256-GCM");
-        ImGui::TextDisabled("Fixed parameters. Protection depends on a strong master password.");
+        TextDisabledWrapped("Fixed parameters. Protection depends on a strong master password.");
 
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
         
         // Logging Settings
-        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "📝 System Logging");
+        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "System logging");
         ImGui::Checkbox("Enable security logging", &tempEnableLogging);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Log security events for audit purposes");
@@ -561,11 +646,11 @@ void WalletWindow::DrawSettings() {
         ImGui::Spacing();
         
         // Theme Settings
-        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "🎨 Interface Theme");
+        ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Interface theme");
         const char* themes[] = { "Dark", "Light", "Auto" };
         ImGui::Combo("Theme", &tempThemeIndex, themes, IM_ARRAYSIZE(themes));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Interface color scheme (requires restart)");
+            ImGui::SetTooltip("Applied when you save. Auto currently uses the dark theme.");
         }
         
         ImGui::Spacing();
@@ -573,28 +658,35 @@ void WalletWindow::DrawSettings() {
         ImGui::Spacing();
         
         // Current Status
-        ImGui::TextColored(ImVec4(themeColors.infoText[0], themeColors.infoText[1], themeColors.infoText[2], themeColors.infoText[3]), "💡 Current Status:");
-        ImGui::Text("Theme: %s", themes[tempThemeIndex]);
-        ImGui::Text("Backups: %s", tempEnableAutoBackup ? "Enabled" : "Disabled");
+        ImGui::TextColored(ImVec4(themeColors.infoText[0], themeColors.infoText[1], themeColors.infoText[2], themeColors.infoText[3]), "Saved settings:");
+        ImGui::Text("Theme: %s", settings.GetTheme().c_str());
+        ImGui::Text("Backups: %s", settings.GetEnableAutoBackup() ? "Enabled" : "Disabled");
+        const bool unsavedChanges =
+            settings.GetTheme() != themes[tempThemeIndex] ||
+            settings.GetEnableNotifications() != tempEnableNotifications ||
+            settings.GetEnableLogging() != tempEnableLogging;
+        if (unsavedChanges) {
+            ImGui::TextColored(
+                ImVec4(themeColors.warningText[0], themeColors.warningText[1],
+                       themeColors.warningText[2], themeColors.warningText[3]),
+                "You have unsaved changes.");
+        }
         
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
         
         // Action Buttons
-        float buttonWidth = 120.0f;
+        const float buttonWidth = Settings::ButtonWidth("Reset Defaults", 120.0f);
+        const float buttonHeight = std::max(30.0f, ImGui::GetFrameHeight());
         float totalWidth = buttonWidth * 3 + ImGui::GetStyle().ItemSpacing.x * 2;
         float startX = (ImGui::GetWindowWidth() - totalWidth) * 0.5f;
         
         ImGui::SetCursorPosX(startX);
         
         // Save Settings Button
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.2f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.7f, 0.3f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.1f, 0.5f, 0.1f, 1.0f));
-        Settings::PushBlackButtonText();
-        
-        if (ImGui::Button("Save Settings", ImVec2(buttonWidth, 30))) {
+        if (settings.Button("Save Settings", Settings::ButtonVariant::Primary,
+                            buttonWidth, buttonHeight)) {
             // Apply settings to the Settings instance
             Settings& settings = Settings::Instance();
             
@@ -621,32 +713,29 @@ void WalletWindow::DrawSettings() {
             }
         }
         
-        Settings::PopBlackButtonText();
-        ImGui::PopStyleColor(3);
         
         ImGui::SameLine();
         
         // Reset to Defaults Button
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.4f, 0.2f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.7f, 0.5f, 0.3f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.5f, 0.3f, 0.1f, 1.0f));
-        Settings::PushBlackButtonText();
-        
-        if (ImGui::Button("Reset Defaults", ImVec2(buttonWidth, 30))) {
+        if (settings.Button("Reset Defaults", Settings::ButtonVariant::Secondary,
+                            buttonWidth, buttonHeight)) {
             Settings& settings = Settings::Instance();
             settings.ResetToDefaults();
             LoadSettingsToUI(); // Reload UI from reset settings
-            std::cout << "Settings reset to defaults" << std::endl;
+            settings.NotifyThemeChanged();
+            if (settings.SaveSettings()) {
+                std::cout << "Settings reset to defaults" << std::endl;
+            } else {
+                std::cout << "Error: Failed to save default settings!" << std::endl;
+            }
         }
         
-        Settings::PopBlackButtonText();
-        ImGui::PopStyleColor(3);
         
         ImGui::SameLine();
         
         // Close Button
         Settings::PushBlackButtonText();
-        if (ImGui::Button("Close", ImVec2(buttonWidth, 30))) {
+        if (ImGui::Button("Close", ImVec2(buttonWidth, buttonHeight))) {
             showSettings = false;
         }
         Settings::PopBlackButtonText();
@@ -655,7 +744,7 @@ void WalletWindow::DrawSettings() {
         
         // Help text
         ImGui::Separator();
-        ImGui::TextWrapped("💡 Tip: Settings are automatically saved to config/settings.conf with restricted permissions. Some settings may require application restart to take effect.");
+        ImGui::TextWrapped("Changes take effect only after you select Save Settings. Reset Defaults restores and saves the default settings immediately.");
     }
     
     ImGui::End();
@@ -971,18 +1060,16 @@ void WalletWindow::DrawFontSettings() {
         return;
     }
     
-    // Center the font settings window
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f), 
-                           ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(500, 400), ImGuiCond_FirstUseEver);
+    Settings::PrepareFloatingWindow(ImVec2(580.0f, 520.0f));
     
-    if (ImGui::Begin("Font Settings", &showFontSettings, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::Begin("Font Settings", &showFontSettings, ImGuiWindowFlags_None)) {
+        Settings::KeepWindowInViewport();
         
         // Get theme-appropriate colors
         Settings& settings = Settings::Instance();
         auto themeColors = settings.GetThemeColors();
         
-        ImGui::TextColored(ImVec4(themeColors.accentText[0], themeColors.accentText[1], themeColors.accentText[2], themeColors.accentText[3]), "🔤 Font Configuration");
+        ImGui::TextColored(ImVec4(themeColors.accentText[0], themeColors.accentText[1], themeColors.accentText[2], themeColors.accentText[3]), "Font configuration");
         ImGui::Separator();
         ImGui::Spacing();
         
@@ -1001,6 +1088,7 @@ void WalletWindow::DrawFontSettings() {
                     selectedFontIndex < static_cast<int>(availableFonts.size())) {
                     std::string selectedFont = availableFonts[selectedFontIndex];
                     m_fontManager->SetActiveFont(selectedFont);
+                    fontSizeSlider = m_fontManager->GetCurrentFontSize();
                     std::cout << "Font changed to: " << selectedFont << std::endl;
                 }
             }
@@ -1010,8 +1098,10 @@ void WalletWindow::DrawFontSettings() {
         
         // Font size slider
         ImGui::Text("Font Size:");
-        if (ImGui::SliderFloat("##FontSize", &fontSizeSlider, 8.0f, 32.0f, "%.1f px")) {
-            // Update font size
+        ImGui::SliderFloat("##FontSize", &fontSizeSlider, FontManager::MinFontSize,
+                           FontManager::MaxFontSize, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
+        // Apply on release: resizing the text while dragging would move the slider.
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
             m_fontManager->ChangeFontSize(fontSizeSlider);
         }
         
@@ -1022,7 +1112,7 @@ void WalletWindow::DrawFontSettings() {
         // Current font info
         ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Current Font:");
         ImGui::Text("Name: %s", m_fontManager->GetCurrentFontName().c_str());
-        ImGui::Text("Size: %.1f px", m_fontManager->GetCurrentFontSize());
+        ImGui::Text("Size: %.0f px", m_fontManager->GetCurrentFontSize());
         
         ImGui::Spacing();
         ImGui::Separator();
@@ -1032,26 +1122,29 @@ void WalletWindow::DrawFontSettings() {
         ImGui::TextColored(ImVec4(themeColors.secondaryText[0], themeColors.secondaryText[1], themeColors.secondaryText[2], themeColors.secondaryText[3]), "Font Preview:");
         ImGui::BeginChild("FontPreview", ImVec2(0, 120), true);
         
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::Text("The quick brown fox jumps over the lazy dog.");
         ImGui::Text("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
         ImGui::Text("abcdefghijklmnopqrstuvwxyz");
         ImGui::Text("0123456789 !@#$%%^&*()_+-=[]{}|;':\",./<>?");
         ImGui::Text("PQC Wallet - Post-Quantum Cryptography");
-        ImGui::TextColored(ImVec4(themeColors.successText[0], themeColors.successText[1], themeColors.successText[2], themeColors.successText[3]), "✓ This is how the interface text will look");
-        ImGui::TextColored(ImVec4(themeColors.errorText[0], themeColors.errorText[1], themeColors.errorText[2], themeColors.errorText[3]), "[!] Warning messages will appear like this");
+        ImGui::TextColored(ImVec4(themeColors.successText[0], themeColors.successText[1], themeColors.successText[2], themeColors.successText[3]), "This is how the interface text will look");
+        ImGui::TextColored(ImVec4(themeColors.errorText[0], themeColors.errorText[1], themeColors.errorText[2], themeColors.errorText[3]), "Warning messages will appear like this");
+        ImGui::PopTextWrapPos();
         
         ImGui::EndChild();
         
         ImGui::Spacing();
         
         // Buttons
-        float buttonWidth = 120.0f;
-        float totalWidth = buttonWidth * 3 + ImGui::GetStyle().ItemSpacing.x * 2;
+        const float buttonWidth = Settings::ButtonWidth("Reset to Default", 120.0f);
+        const float buttonHeight = std::max(30.0f, ImGui::GetFrameHeight());
+        float totalWidth = buttonWidth * 2 + ImGui::GetStyle().ItemSpacing.x;
         float startX = (ImGui::GetWindowWidth() - totalWidth) * 0.5f;
         
         ImGui::SetCursorPosX(startX);
         Settings::PushBlackButtonText();
-        if (ImGui::Button("Reset to Default", ImVec2(buttonWidth, 30))) {
+        if (ImGui::Button("Reset to Default", ImVec2(buttonWidth, buttonHeight))) {
             m_fontManager->ResetToDefault();
             // Update UI state
             auto fonts = m_fontManager->GetAvailableFonts();
@@ -1066,15 +1159,7 @@ void WalletWindow::DrawFontSettings() {
         
         ImGui::SameLine();
         Settings::PushBlackButtonText();
-        if (ImGui::Button("Apply", ImVec2(buttonWidth, 30))) {
-            // Font changes are applied immediately
-            std::cout << "Font settings applied successfully" << std::endl;
-        }
-        Settings::PopBlackButtonText();
-        
-        ImGui::SameLine();
-        Settings::PushBlackButtonText();
-        if (ImGui::Button("Close", ImVec2(buttonWidth, 30))) {
+        if (ImGui::Button("Close", ImVec2(buttonWidth, buttonHeight))) {
             showFontSettings = false;
         }
         Settings::PopBlackButtonText();
@@ -1083,7 +1168,7 @@ void WalletWindow::DrawFontSettings() {
         
         // Help text
         ImGui::Separator();
-        ImGui::TextWrapped("💡 Tip: Changes are applied immediately. If you place font files in the 'fonts/' directory, they will be automatically detected on next startup.");
+        ImGui::TextWrapped("Changes are applied immediately and last until you close the application. TTF and OTF files placed in the 'fonts/' directory are detected at the next startup.");
     }
     
     ImGui::End();

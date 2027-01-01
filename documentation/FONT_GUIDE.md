@@ -8,7 +8,7 @@ PQC Wallet now includes a comprehensive font management system that allows you t
 
 1. **Access Font Settings**: Open the application and go to `View → Font Settings`
 2. **Choose a Font**: Select from available fonts in the dropdown
-3. **Adjust Size**: Use the slider to change font size (8-32px)
+3. **Adjust Size**: Use the slider to change font size (12-24px)
 4. **Preview**: See how text will look in the preview area
 5. **Apply**: Changes are applied immediately
 
@@ -22,7 +22,7 @@ PQC Wallet now includes a comprehensive font management system that allows you t
 
 ### Local Fonts (fonts/ directory)
 - Place `.ttf` font files in the `fonts/` directory
-- Restart the application to detect new fonts
+- Restart the application to detect new fonts; invalid font files are ignored
 
 ## 🎨 Font Features
 
@@ -32,8 +32,8 @@ PQC Wallet now includes a comprehensive font management system that allows you t
 - **System Detection**: Automatically finds system fonts
 
 ### Font Size Control
-- **Slider Control**: Adjust from 8px to 32px
-- **Live Updates**: Changes apply in real-time
+- **Slider Control**: Adjust from 12px to 24px
+- **Live Updates**: The new size applies when you release the slider
 - **Pixel Perfect**: Precise size control
 
 ### Font Preview
@@ -136,16 +136,15 @@ Solution:
 ### Performance
 - **Memory Usage**: Each font uses ~1-2MB RAM
 - **Loading Time**: Fonts loaded once at startup
-- **Real-time Changes**: Size changes rebuild font atlas
+- **Size Changes**: Fonts are rasterized on demand at the selected size
 
 ## 📝 Font Settings UI
 
 ### Main Controls
 - **Font Dropdown**: Select active font
-- **Size Slider**: Adjust font size (8-32px)
+- **Size Slider**: Adjust font size (12-24px)
 - **Preview Area**: See text samples
-- **Apply Button**: Confirm changes (auto-applied)
-- **Reset Button**: Return to default font
+- **Reset Button**: Return to the preferred font at 16px
 - **Close Button**: Exit font settings
 
 ### Preview Content

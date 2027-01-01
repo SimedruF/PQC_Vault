@@ -86,18 +86,7 @@ int main() {
         std::cerr << "Warning: Failed to initialize font manager, using default fonts" << std::endl;
     }
     
-    // Set a good default font if available
-    auto availableFonts = fontManager.GetAvailableFonts();
-    if (!availableFonts.empty()) {
-        // Prefer DejaVu Sans or other good fonts
-        for (const auto& fontName : {"DejaVuSans", "Roboto-Regular", "Default Large"}) {
-            if (std::find(availableFonts.begin(), availableFonts.end(), fontName) != availableFonts.end()) {
-                fontManager.SetActiveFont(fontName);
-                std::cout << "Set active font to: " << fontName << std::endl;
-                break;
-            }
-        }
-    }
+    fontManager.SelectPreferredFont();
 
     // Create windows
     LoginWindow loginWindow;
@@ -129,7 +118,8 @@ int main() {
         }
 
         // Enable docking
-        ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+        const ImGuiID dockspaceId = ImGui::DockSpaceOverViewport(
+            0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_AutoHideTabBar);
 
         if (needsSetup) {
             // Show first-time setup
@@ -162,7 +152,7 @@ int main() {
             }
         } else {
             // Draw wallet window
-            walletWindow.Draw();
+            walletWindow.Draw(dockspaceId);
             
             // Check if user wants to logout
             if (walletWindow.ShouldClose()) {

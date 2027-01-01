@@ -134,9 +134,15 @@ private:
     void addNewUser();
     
     /**
-     * @brief Edit selected user
+     * @brief Load the selected user into the form and open the edit dialog
      */
-    void editUser();
+    void beginEditUser();
+
+    /**
+     * @brief Save the edit dialog for the selected user
+     * @return true if the changes were written to the database
+     */
+    bool editUser();
     
     /**
      * @brief Delete selected user
@@ -164,9 +170,10 @@ private:
     
     /**
      * @brief Validate user input
+     * @param password_required false when an empty password keeps the current one
      * @return true if input is valid
      */
-    bool validateInput();
+    bool validateInput(bool password_required);
     
     /**
      * @brief Generate random password

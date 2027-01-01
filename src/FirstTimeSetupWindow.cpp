@@ -3,6 +3,7 @@
 #include "PathSecurity.h"
 #include "Settings.h"
 #include "imgui.h"
+#include <algorithm>
 #include <cstring>
 
 FirstTimeSetupWindow::FirstTimeSetupWindow() : setupComplete(false), showPassword(false) {
@@ -17,7 +18,8 @@ void FirstTimeSetupWindow::Draw() {
     // Center the window
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(viewport->Size.x * 0.5f, viewport->Size.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(500, 500), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(
+        ImVec2(560.0f, std::min(660.0f, viewport->Size.y - 20.0f)), ImGuiCond_Always);
     
     if (ImGui::Begin("First Time Setup", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove)) {
         
@@ -35,7 +37,7 @@ void FirstTimeSetupWindow::Draw() {
         ImGui::Spacing();
         ImGui::Spacing();
         
-        ImGui::Text("Create your secure account protected by post-quantum cryptography:");
+        ImGui::TextWrapped("Create your secure account protected by post-quantum cryptography:");
         ImGui::Spacing();
         
         // Username field
@@ -140,9 +142,10 @@ void FirstTimeSetupWindow::Draw() {
         ImGui::Separator();
         ImGui::Spacing();
         
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.8f, 1.0f, 1.0f));
-        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize("[LOCK] Your password will be protected using ML-KEM-768").x) * 0.5f);
-        ImGui::Text("[LOCK] Your password will be protected using ML-KEM-768");
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(themeColors.infoText[0], themeColors.infoText[1],
+                                                    themeColors.infoText[2], themeColors.infoText[3]));
+        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize("Your password will be protected using ML-KEM-768").x) * 0.5f);
+        ImGui::Text("Your password will be protected using ML-KEM-768");
         ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize("Post-Quantum Cryptography Algorithm").x) * 0.5f);
         ImGui::Text("Post-Quantum Cryptography Algorithm");
         ImGui::PopStyleColor();

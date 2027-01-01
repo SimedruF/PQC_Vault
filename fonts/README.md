@@ -40,11 +40,17 @@ The default font size is 16px. You can modify the `fontSize` variable in `main.c
 
 ## Downloading Fonts
 
+Run `./download_fonts.sh` from the project root to restore the bundled DejaVu,
+Roboto 3.016 and Open Sans files. Versions are pinned and checked with SHA-256.
+
 You can download free fonts from:
 - [Google Fonts](https://fonts.google.com/)
 - [DejaVu Fonts](https://dejavu-fonts.github.io/)
 - [Adobe Source Fonts](https://adobe-fonts.github.io/source-sans-pro/)
 
 ## License
+
+Roboto and Open Sans use the SIL Open Font License 1.1; keep
+`Roboto-LICENSE.txt` and `OpenSans-LICENSE.txt` next to the fonts.
 
 Make sure any fonts you add are properly licensed for your use case.

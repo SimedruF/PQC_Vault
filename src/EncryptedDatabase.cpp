@@ -437,9 +437,20 @@ bool EncryptedDatabase::initialize() {
     return true;
 }
 
+bool EncryptedDatabase::isStorableField(const std::string& value) {
+    return std::none_of(value.begin(), value.end(), [](unsigned char c) {
+        return c < 0x20 || c == 0x7f || c == '"' || c == '\\' || c == '{' || c == '}';
+    });
+}
+
 bool EncryptedDatabase::addUser(const UserRecord& record) {
     if (!is_loaded_) {
         std::cerr << "[X] Database not loaded" << std::endl;
+        return false;
+    }
+    if (record.username.empty() || !isStorableField(record.username) ||
+        !isStorableField(record.email) || !isStorableField(record.website)) {
+        std::cerr << "[X] Record contains an empty username or unsupported characters" << std::endl;
         return false;
     }
     
@@ -711,24 +722,43 @@ bool EncryptedDatabase::updateUser(const std::string& username, const UserRecord
         return false;
     }
     
+    if (record.username.empty() || !isStorableField(record.username) ||
+        !isStorableField(record.email) || !isStorableField(record.website)) {
+        std::cerr << "[X] Record contains an empty username or unsupported characters" << std::endl;
+        return false;
+    }
+
+    const std::string new_key = "user_" + record.username;
+    const bool renamed = new_key != user_key;
+    if (renamed && database_json_.isMember(new_key)) {
+        std::cerr << "[X] User already exists: " << record.username << std::endl;
+        return false;
+    }
+
     const std::string previousRecord = database_json_.data[user_key];
     const bool previousModifiedState = is_modified_;
 
     // Update user record
     SimpleJSON user_data = record.toJson();
-    database_json_.data[user_key] = user_data.toJsonString();
+    if (renamed) {
+        database_json_.data.erase(user_key);
+    }
+    database_json_.data[new_key] = user_data.toJsonString();
     
     is_modified_ = true;
     
     // Save database
     if (!saveDatabase()) {
+        if (renamed) {
+            database_json_.data.erase(new_key);
+        }
         database_json_.data[user_key] = previousRecord;
         is_modified_ = previousModifiedState;
         std::cerr << "[X] Failed to save database after updating user" << std::endl;
         return false;
     }
     
-    std::cout << "[OK] User updated successfully: " << username << std::endl;
+    std::cout << "[OK] User updated successfully: " << record.username << std::endl;
     return true;
 }
 

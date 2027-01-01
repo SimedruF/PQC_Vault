@@ -203,6 +203,14 @@ public:
     bool addUser(const UserRecord& record);
 
     /**
+     * @brief Check whether a text field can be stored without damaging the database
+     *
+     * The PQCDB002 payload stores field values unescaped, so quotes, braces,
+     * backslashes and control characters would corrupt it when it is reloaded.
+     */
+    static bool isStorableField(const std::string& value);
+
+    /**
      * @brief Get a user record by username
      * @param username Username to search for
      * @param record Output parameter for the found record
@@ -212,7 +220,10 @@ public:
 
     /**
      * @brief Update an existing user record
-     * @param username Username to update
+     *
+     * A different record.username renames the record. The rename is refused if
+     * the new name is already used, so another record is never overwritten.
+     * @param username Current username of the record
      * @param record New record data
      * @return true if successful, false otherwise
      */

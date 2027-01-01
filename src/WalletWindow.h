@@ -14,7 +14,7 @@ public:
     WalletWindow();
     ~WalletWindow();
     
-    void Draw();
+    void Draw(unsigned int dockspaceId);
     void SetUserInfo(const std::string& username, const std::string& password);
     void SetFontManager(FontManager* fontManager);
     bool ShouldClose() const { return shouldClose; }
@@ -30,6 +30,7 @@ private:
     bool showFontSettings;
     bool showChangePasswordDialog;
     bool showDatabaseManager;
+    bool showAbout = false;
     
     // Change password dialog state
     char oldPasswordBuffer[256];
@@ -78,6 +79,11 @@ private:
     void BeginRenameArchive(const std::string& archiveName);
     void ShowRenameArchiveDialog();
     
+    void HandleShortcuts();
+    void OpenArchiveWindow();
+    void OpenSettings();
+    void OpenChangePassword();
+    void DrawAbout();
     void DrawSidebar();
     void DrawMainContent();
     void DrawSettings();
