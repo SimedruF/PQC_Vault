@@ -19,7 +19,7 @@ function check(condition, name, detail) {
   failures += condition ? 0 : 1;
 }
 
-const {BOTH, CARD, CARD_CASES, CASES, EMPTY, NONE, VALUES, same, startServers} = require("./browser_extension_pages.js");
+const {BOTH, CARD, CARD_CASES, CASES, EMPTY, FRAME_CASES, NONE, sameFrames, VALUES, same, startServers} = require("./browser_extension_pages.js");
 
 class Browser {
   constructor(binary, directory, home, ports) {
@@ -178,6 +178,31 @@ async function testCards(browser, requests) {
   check(await page.run("document.activeElement.id") === "c",
         "the user continues with the security code");
   await browser.close(page);
+}
+
+// Card fields in frames of a payment processor, with the access that the manifest gives
+async function testFrames(browser, requests, access) {
+  const sent = () => requests().split("\n").filter((line) => line.startsWith("get-card"));
+  for (const [index, [name, , expected, processor, message]] of FRAME_CASES.entries()) {
+    const before = sent().length;
+    const page = await browser.open(`https://frames.test/${index}`);
+    await sleep(150);
+    const popup = await browser.popup(page);
+    await browser.until(() => popup.run(`!!document.querySelector("#cards button") ||
+      !document.getElementById("show-cards").hidden`));
+    const offered = await popup.run(`!!document.querySelector("#cards button")`);
+    const status = await choose(browser, popup, offered ? "#cards button" : "#show-cards");
+    await sleep(100);
+    const values = await page.run(VALUES);
+    check(sameFrames(values, expected) && (message ? status?.includes(message) : !status),
+          `${name} (${access})`, {values, status});
+    const wanted = processor === undefined ? []
+      : [`get-card https://frames.test ${processor}`.trimEnd()];
+    check(sent().slice(before).join() === wanted.join(), processor
+      ? "  the question had both addresses" : "  no other address was sent", sent().slice(before));
+    if (await popup.isOpen()) await browser.close(popup);
+    await browser.close(page);
+  }
 }
 
 async function testSaving(browser, options, directory, requests) {
@@ -576,12 +601,36 @@ async function test(binary) {
     check(await page.run(`document.documentElement.lastElementChild.tagName`) === "BODY",
           "no icon without the permission");
     await browser.close(page);
+    page = await browser.open("https://frames.test/0");
+    popup = await browser.popup(page);
+    await browser.until(() => popup.run(`!document.getElementById("show-cards").hidden`));
+    check((await popup.status()).includes("belong to Stripe") &&
+          await popup.run(`document.getElementById("show-cards").textContent`) ===
+          "Allow for Stripe" &&
+          !requests().includes("find-cards https://frames.test"),
+          "access to the frames of a processor is asked for first", await popup.status());
+    await browser.close(popup);
+    await browser.close(page);
+
     const manifest = JSON.parse(fs.readFileSync(path.join(extension, "manifest.json")));
+    const load = async () => {
+      fs.writeFileSync(path.join(extension, "manifest.json"), JSON.stringify(manifest));
+      await browser.send("Extensions.loadUnpacked", {path: extension});
+      await sleep(1000);
+    };
+    manifest.host_permissions = ["https://*.js.stripe.com/*"];
+    await load();
+    await testFrames(browser, requests, "access to the processor");
+    const list = await browser.open(`chrome-extension://${ID}/options.html`);
+    check(await browser.until(() => list.run(
+      `document.getElementById("frames").textContent.startsWith("Stripe")`)),
+      "the options show the access to the processor");
+    await browser.close(list);
+
     manifest.host_permissions = manifest.optional_host_permissions;
     delete manifest.optional_host_permissions;
-    fs.writeFileSync(path.join(extension, "manifest.json"), JSON.stringify(manifest));
-    await browser.send("Extensions.loadUnpacked", {path: extension});
-    await sleep(1000);
+    await load();
+    await testFrames(browser, requests, "access to every page");
     page = await browser.open("https://login.test/0");
     const hasIcon = () => page.run(`document.documentElement.lastElementChild.tagName === "DIV" &&
       document.documentElement.lastElementChild.shadowRoot === null`);

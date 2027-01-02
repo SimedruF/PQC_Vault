@@ -50,8 +50,11 @@ Cardurile se adaugă în PQCWallet: „Cards”, în meniul din stânga. Extensi
 - Fiecare folosire cere aprobare în PQCWallet și nu poate fi dezactivată. **Citește adresa
   înainte de a aproba:** un card funcționează și pe un magazin fals.
 - CVV-ul nu este stocat. Extensia nu apasă butonul de plată.
-- Multe magazine pun câmpurile cardului într-un cadru al procesatorului de plăți. Acolo
-  completarea nu merge încă; folosește „Copy Number” din PQCWallet.
+- Multe magazine pun câmpurile cardului într-un cadru al procesatorului de plăți. Pentru
+  **Stripe** merge: prima dată apasă „Allow for Stripe” în extensie și acceptă întrebarea
+  browserului. Dacă extensia se închide, deschide-o din nou. PQCWallet arată atunci două
+  adrese: magazinul și cadrul (`js.stripe.com`). Verifică-le pe amândouă.
+- La alți procesatori folosește „Copy Number” din PQCWallet.
 - Până la un audit independent, folosește un card virtual cu limită mică.
 
 ## Riscuri, pe scurt
@@ -99,5 +102,6 @@ browser.
 | „This browser is not approved” | apasă din nou „Connect” |
 | „Denied in PQC Wallet” la conectare | există deja 16 browsere aprobate; revocă unul |
 | „No accounts for this exact address” | adresa salvată în seif; subdomeniile sunt adrese diferite |
-| „No card field was found” | formularul este într-un cadru al procesatorului; folosește „Copy Number” |
+| „No card field was found” | formularul este într-un cadru al unui procesator neacceptat; folosește „Copy Number” |
+| „This page has several card forms” | lasă deschis un singur formular de card |
 | extensia nu s-a schimbat după actualizare | „Reload” în pagina de extensii |

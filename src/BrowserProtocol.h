@@ -62,6 +62,7 @@ struct Request {
     std::string browser;
     std::string code;
     std::string origin;
+    std::string processor; // For get-card, if the card fields are in a frame of this address
     std::string entry; // Of a login or, for get-card, of a card
     std::string username;
     std::string password;
@@ -81,7 +82,7 @@ struct Request {
 };
 
 // Accepts one flat object with exactly the fields of its command, each of the right
-// type and within its limits. Duplicate and unknown fields are refused. request.id is
+// type and within its limits. Only "processor" may be missing. Duplicate and unknown fields are refused. request.id is
 // set even on failure if it was readable, so that the error can be matched.
 Error Parse(const std::string& text, Request& request);
 

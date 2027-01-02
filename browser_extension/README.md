@@ -52,6 +52,9 @@ spune de ce nu apar carduri.
 - Completează numărul, titularul și expirarea, inclusiv din liste. CVV-ul nu este completat.
 - Nu completează un număr împărțit în mai multe câmpuri.
 - Dacă nu poate completa tot, de exemplu lista nu conține anul cardului, o spune.
+- Cadrele procesatorilor de plăți: numai cei din `src/processors.js`, acum **Stripe**. Accesul
+  este cerut la prima folosire, cu „Allow for Stripe”, și se retrage din opțiuni. Fiecare cadru
+  primește numai datele câmpurilor lui. Excepția nu se aplică parolelor.
 - Câmpurile pentru CVV sau numărul cardului nu sunt tratate ca parole, chiar dacă arată așa.
 
 ### Salvare
@@ -77,13 +80,14 @@ Parolele salvate deja în browser se importă din PQCWallet:
 | `scripting` | găsirea și completarea câmpurilor |
 | `nativeMessaging` | legătura cu PQCWallet |
 | `storage` | jetonul, opțiunile și site-urile din „Never here” |
+| `https://*.js.stripe.com/*` (opțională, oprită) | completarea cardului în cadrele Stripe; o acorzi din popup |
 | `https://*/*` (opțională, oprită) | iconița din câmpuri și întrebarea despre salvare; o acorzi din opțiuni |
 
 ## Când nu completează
 
 - pagina nu este HTTPS, este izolată cu `sandbox` sau s-a schimbat între timp;
 - câmpul este ascuns, transparent, prea mic, în afara paginii sau acoperit;
-- câmpul este într-un cadru (iframe) de pe alt site, cum fac mulți procesatori de plăți;
+- câmpul este într-un cadru (iframe) de pe alt site, cu excepția cardurilor la procesatorii acceptați;
 - formularul cere o parolă nouă;
 - formularul trimite datele fără HTTPS. Dacă le trimite la altă adresă HTTPS, extensia
   arată adresa și cere confirmarea.
@@ -97,6 +101,8 @@ Parola sau cardul este cerut de la PQCWallet numai după aceste verificări. Ele
 - Un script poate trimite datele oriunde; este verificată numai adresa din formular.
 - Un element opac care nu primește clicuri (`pointer-events: none`) poate acoperi câmpul
   fără să fie observat.
+- Pentru un cadru al procesatorului, extensia verifică vizibilitatea numai în interiorul lui. Nu
+  vede dacă magazinul l-a acoperit sau l-a făcut transparent.
 - Jetonul este păstrat necriptat în profilul browserului. Poate fi revocat din PQCWallet.
 - O parolă tastată și nesalvată rămâne în memoria browserului cel mult 10 minute, iar una
   generată, 60 de minute sau până la închiderea paginii.

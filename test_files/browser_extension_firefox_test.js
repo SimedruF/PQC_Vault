@@ -11,7 +11,7 @@ const http = require("http");
 const net = require("net");
 const os = require("os");
 const path = require("path");
-const {BOTH, CARD, CARD_CASES, CASES, EMPTY, NONE, VALUES, same, startServers} = require("./browser_extension_pages.js");
+const {BOTH, CARD, CARD_CASES, CASES, EMPTY, FRAME_CASES, NONE, sameFrames, VALUES, same, startServers} = require("./browser_extension_pages.js");
 
 const ROOT = path.join(__dirname, "..");
 const sleep = (time) => new Promise((resolve) => setTimeout(resolve, time));
@@ -28,7 +28,7 @@ export const savedToken = async () => "token";
 export const request = async () => ({locked: false});
 const vault = [{origin: "https://login.test", username: "ana", password: "synthetic-password",
                 entry: "0", title: "<b>Example</b>"}];
-export async function authorized(type, {origin, username, password, entry, length}) {
+export async function authorized(type, {origin, processor, username, password, entry, length}) {
   const own = vault.filter((login) => login.origin === origin);
   const chosen = own.find((login) => login.entry === entry);
   const existing = own.find((login) => login.username === username);
@@ -49,7 +49,7 @@ export async function authorized(type, {origin, username, password, entry, lengt
     case "find-cards":
       return {cards: [{entry: "c", label: "Test", digits: "4242", expires: "08/2031"}]};
     case "get-card":
-      await chrome.storage.session.set({asked: true});
+      await chrome.storage.session.set({asked: true, processor});
       return {number: "4242424242424242", holder: "ANA TEST", month: "08", year: "2031"};
     case "generate-password": return {password: "Gen-" + "7".repeat(length - 4)};
   }
@@ -65,8 +65,9 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener(async 
     const {id} = (await chrome.tabs.query({})).find(isTested);
     if (message.type === "stored") {
       reply = {keys: Object.keys(await chrome.storage.local.get()),
-               session: Object.keys(await chrome.storage.session.get())};
-      await chrome.storage.session.remove("asked");
+               session: Object.keys(await chrome.storage.session.get()),
+               processor: (await chrome.storage.session.get("processor")).processor};
+      await chrome.storage.session.remove(["asked", "processor"]);
     } else {
       reply = await chrome.runtime.sendMessage({...message, tabId: id});
     }
@@ -255,6 +256,22 @@ async function testCards(firefox) {
   }
 }
 
+async function testFrames(firefox) {
+  const origin = "https://frames.test";
+  for (const [index, [name, , expected, processor, message]] of FRAME_CASES.entries()) {
+    await firefox.open(`${origin}/${index}`);
+    await sleep(150);
+    const reply = await firefox.ask("fill-card", {origin, entry: "c"});
+    const status = reply.error ?? (reply.partial ? "not every field" : undefined);
+    const values = await firefox.run(VALUES);
+    check(sameFrames(values, expected) && (message ? status?.includes(message) : !status), name,
+          {values, status});
+    const stored = await firefox.ask("stored");
+    check(stored.session.includes("asked") === (processor !== undefined) &&
+          (stored.processor ?? "") === (processor ?? ""), "  with the right addresses", stored);
+  }
+}
+
 async function testSaving(firefox) {
   const origin = "https://shop.test";
   const open = async (address) => {
@@ -327,6 +344,7 @@ async function testSaving(firefox) {
     await sleep(500);
     await testPages(firefox);
     await testCards(firefox);
+    await testFrames(firefox);
     await testSaving(firefox);
   } catch (error) {
     check(false, error.stack);

@@ -37,6 +37,7 @@ public:
         std::string browser;
         std::string code;     // Associate
         std::string origin;   // All the others
+        std::string processor; // GetCard, if a frame of another website receives the card
         std::string subject;  // The username or, for GetCard, the card as the user knows it
     };
 

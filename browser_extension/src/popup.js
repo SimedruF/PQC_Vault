@@ -122,10 +122,36 @@ function createChoice(text, detail, choose) {
   return button;
 }
 
-function showCards({origin, cards}) {
+// Without access to the frames of the processor, the browser asks for it. It may close this
+// popup; then the user opens it again.
+function askAccess({access, name}) {
+  show(`The card fields of this page belong to ${name}. Allow PQC Wallet to fill them? ` +
+       "If this window closes, open it again.");
+  element("show-cards").textContent = `Allow for ${name}`;
+  element("show-cards").hidden = false;
+  element("show-cards").onclick = async () => {
+    if (await chrome.permissions.request({origins: [access]})) {
+      await findCards();
+    }
+  };
+}
+
+async function findCards() {
+  const reply = await run("Looking for a payment form…", "cards");
+  if (reply) {
+    showCards(reply);
+  }
+}
+
+function showCards({origin, cards, processor, ...missing}) {
+  if (!cards) {
+    askAccess(missing);
+    return;
+  }
   element("show-cards").hidden = true;
   show(cards.length === 0 ? "This page asks for a card, but none is saved in PQC Wallet."
-       : "Choose what to fill. PQC Wallet asks you to approve a card; you type its CVV.");
+       : (processor ? `The card fields belong to ${processor.slice("https://".length)}. ` : "") +
+         "Choose what to fill. PQC Wallet asks you to approve a card; you type its CVV.");
   element("cards").replaceChildren(...cards.map(({entry, label, digits, expires}) =>
     createChoice(label, `•••• ${digits}, expires ${expires}`,
                  () => write("fill-card", {origin, entry}))));
@@ -177,15 +203,10 @@ if (found) {
   }
   // Without a payment form this is not an error; the button tells the reason.
   const payment = await chrome.runtime.sendMessage({type: "cards", tabId: tab.id});
-  if (payment.cards) {
+  if (!payment.error) {
     showCards(payment);
   } else {
     element("show-cards").hidden = false;
-    element("show-cards").onclick = async () => {
-      const reply = await run("Looking for a payment form…", "cards");
-      if (reply) {
-        showCards(reply);
-      }
-    };
+    element("show-cards").onclick = findCards;
   }
 }

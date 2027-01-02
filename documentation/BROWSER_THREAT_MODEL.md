@@ -19,7 +19,10 @@ Redactat la 1 ianuarie 2027. Serverul local, bridge-ul și extensia sunt impleme
 | Câmpuri de card ascunse lângă cele vizibile | Sunt completate numai câmpurile vizibile și accesibile | Detectarea vizibilității nu este perfectă |
 | CVV tratat ca parolă | Câmpurile CVV și numărul cardului nu sunt salvate și nu primesc parole | Un câmp fără niciun indiciu în nume sau etichetă nu este recunoscut |
 | Script ostil în pagina reală | Completare numai la acțiunea utilizatorului, un singur cont | Scriptul poate citi parola sau cardul după completare |
-| Iframe de pe alt site | Fără completare în iframe-uri cu altă origine | Unele login-uri legitime și multe formulare de plată din iframe nu vor merge |
+| Iframe de pe alt site | Fără completare în iframe-uri cu altă origine, cu excepția cardurilor în cadrele unui procesator din lista fixă | Unele login-uri legitime și formularele altor procesatori nu vor merge |
+| Cadru care imită un procesator | Adresa este citită din cadru, în codul izolat, și comparată cu lista; cadrul trebuie să fie direct în pagină | Dacă procesatorul este compromis, cardul este pierdut |
+| Magazin fals cu un cadru real al procesatorului | Aprobarea arată magazinul și procesatorul | Cardul ajunge la procesator, dar plata poate fi a altcuiva. Extensia nu vede dacă pagina acoperă sau face transparent cadrul |
+| Cadru care cere mai mult decât are nevoie | Fiecare cadru primește numai datele câmpurilor lui vizibile; toate trebuie să aibă aceeași adresă | Un cadru cu toate câmpurile primește tot cardul, fără CVV |
 | Clickjacking, câmpuri ascunse | Alegerea contului în popup-ul extensiei; câmpurile invizibile sunt ignorate | Detectarea vizibilității nu este perfectă |
 | Redirecționare în timpul completării | Adresa este reverificată înainte de completare | Interval foarte scurt între verificare și completare |
 | Altă extensie | Manifestul acceptă numai identificatorul extensiei PQCWallet; browserul este aprobat în aplicație | Identificatorul poate fi copiat de o extensie neîmpachetată; o extensie cu acces la pagină poate citi câmpurile completate |
@@ -39,6 +42,8 @@ Redactat la 1 ianuarie 2027. Serverul local, bridge-ul și extensia sunt impleme
 
 - Fără acces permanent la pagini: implicit numai `activeTab`. Accesul la toate paginile
   HTTPS este opțional și servește iconiței și întrebării despre salvare.
+- Accesul la cadrele unui procesator este cerut separat, din popup, numai pentru adresele lui,
+  și poate fi retras din opțiuni.
 - Popup-ul este singurul loc unde se alege un cont. Iconița din pagină doar îl deschide.
 - Codul care completează rulează izolat de scripturile paginii. Parola este trimisă numai
   documentului verificat, nu tuturor cadrelor din pagină.

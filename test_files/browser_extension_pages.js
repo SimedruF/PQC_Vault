@@ -97,6 +97,10 @@ const CASES = [
    {...BOTH, runtime: "undefined", helper: "undefined"}],
   ["login with a frame of another website",
    form(LOGIN) + `<iframe src="https://evil.test/inner" width=400 height=200></iframe>`, BOTH],
+  ["only a login in the frame of a payment processor",
+   `<iframe src="https://js.stripe.com/login" width=400 height=200></iframe><script>
+    window.got=0;addEventListener("message",()=>{got++});window.extra=()=>({got})</script>`,
+   {got: 0}, "No login field"],
   ["only a frame of another website",
    `<iframe src="https://evil.test/inner" width=400 height=200></iframe>`, {}, "No login field"],
 ];
@@ -176,10 +180,58 @@ const CARD_CASES = [
    `<iframe src="https://evil.test/card" width=400 height=200></iframe>`, {}, "No card field"],
 ];
 
+// Shops on https://frames.test whose card fields are in frames of another website. Each frame
+// tells the page what it received, which a real one would not do.
+// name, page, expected values by frame, address shown to the user, expected message
+const STRIPE = "https://js.stripe.com";
+const frame = (address, attributes = "") =>
+  `<iframe src="${address}" width=400 height=60 ${attributes}></iframe>`;
+const FRAME_CASES = [
+  ["one frame with every field", frame(`${STRIPE}/card`), {"/card": CARD}, STRIPE],
+  ["a frame for each field",
+   ["/number", "/expiry", "/code"].map((path) => frame(STRIPE + path)).join(""),
+   {"/number": {n: CARD.n, e: "", c: ""}, "/expiry": {n: "", e: CARD.e}}, STRIPE],
+  ["frames in a shadow root",
+   `<div id=x></div><script>x.attachShadow({mode:"open"}).innerHTML='${frame(`${STRIPE}/card`)}'
+    </script>`, {"/card": CARD}, STRIPE],
+  ["frame on a subdomain of the processor", frame("https://b.js.stripe.com/card"),
+   {"/card": CARD}, "https://b.js.stripe.com"],
+  ["payment form of the shop beside a frame", form(PAY) + frame(`${STRIPE}/card`), {}, ""],
+
+  // Hostile pages
+  ["frame that shows more fields after the number", frame(`${STRIPE}/greedy`),
+   {"/greedy": {n: CARD.n, e: "", h: ""}}, STRIPE, "not every field"],
+  ["frames with two addresses", frame(`${STRIPE}/number`) + frame("https://b.js.stripe.com/expiry"),
+   {"/number": {n: CARD.n}}, STRIPE, "not every field"],
+  ["two card forms", frame(`${STRIPE}/card`) + frame(`${STRIPE}/number`), {}, undefined, "several"],
+  ["frame of an unknown website", frame("https://evil.test/card"), {}, undefined, "No card field"],
+  ["frame with a similar address",
+   frame("https://js.stripe.com.evil.test/card") + frame("https://evil-js.stripe.com/card"), {},
+   undefined, "No card field"],
+  ["frame of the processor inside an unknown one", frame("https://evil.test/outer"), {}, undefined,
+   "No card field"],
+  ["sandboxed frame", frame(`${STRIPE}/card`, `sandbox="allow-scripts"`), {}, undefined,
+   "No card field"],
+  ["frame that sends to another website", frame(`${STRIPE}/leak`), {}, undefined, "No card field"],
+  ["frame with a login", frame(`${STRIPE}/login`), {}, undefined, "No card field"],
+];
+// As Stripe does, the other fields exist in each frame, but only for the browser.
+const spare = (id, hint) => `<input id=${id} autocomplete=${hint} style="width:2px;opacity:0">`;
+const RECEIVED = `<script>window.got={};addEventListener("message",({data})=>{got[data.path]=data.values});
+  window.extra=()=>({got:JSON.stringify(got)})</script>`;
+
 // Pages for saving a login: what they send leads to /home, or back to them with "wrong".
 const sent = (content, action) => form(content, `method=post action="${action}"`);
 const PAGES = {
   "/card": form(PAY),
+  "/number": form(`<input id=n autocomplete=cc-number>${spare("e", "cc-exp")}${spare("c", "cc-csc")}`),
+  "/expiry": form(`<input id=e autocomplete=cc-exp placeholder="LL/AA">${spare("n", "cc-number")}`),
+  "/code": form(`<input id=c autocomplete=cc-csc>${spare("n", "cc-number")}`),
+  "/greedy": form(`<input id=n autocomplete=cc-number><input id=e autocomplete=cc-exp hidden>
+    <input id=h autocomplete=cc-name hidden>`) +
+    `<script>n.addEventListener("input",()=>{e.hidden=h.hidden=false})</script>`,
+  "/leak": form(PAY, `action="https://evil.test/"`),
+  "/outer": frame(`${STRIPE}/card`),
   "/pay": sent(`<input id=u name=email><input id=n name=cardnumber type=password>
     <input id=c name=cvv type=password>`, "/pay"),
   "/login": sent(LOGIN, "/login"),
@@ -213,12 +265,15 @@ function startServers(directory) {
       });
       return;
     }
-    const list = {"login.test": CASES, "pay.test": CARD_CASES}[request.headers.host.split(":")[0]];
+    const list = {"login.test": CASES, "pay.test": CARD_CASES,
+                  "frames.test": FRAME_CASES}[request.headers.host.split(":")[0]];
     const found = list?.[Number(request.url.slice(1))];
     const body = found ? found[1] : PAGES[request.url] ?? form(LOGIN);
     response.writeHead(200, {"Content-Type": "text/html", ...(found?.[5] ?? {})});
     response.end(`<!DOCTYPE html><title>t</title><body>${body}
-      <script>window.messages=[];addEventListener("message",(e)=>messages.push(e.data))</script>`);
+      ${list === FRAME_CASES ? RECEIVED : ""}<script>window.messages=[];addEventListener("message",(e)=>messages.push(e.data));
+      if (parent !== window && /stripe/.test(origin + location.host)) addEventListener("change", () =>
+        parent.postMessage({path: location.pathname, values: ${VALUES}}, "*"))</script>`);
   };
   const options = {key: fs.readFileSync(path.join(directory, "key")),
                    cert: fs.readFileSync(path.join(directory, "cert"))};
@@ -231,4 +286,11 @@ const VALUES = `({...Object.fromEntries([...document.querySelectorAll("input[id]
   ...(window.extra ? window.extra() : {})})`;
 const same = (actual, expected) => Object.entries(expected).every(([k, v]) => actual[k] === v);
 
-module.exports = {BOTH, CARD, CARD_CASES, CASES, EMPTY, NONE, VALUES, same, startServers};
+// What the frames received, compared with what was expected
+const sameFrames = ({got}, expected) => {
+  const frames = JSON.parse(got);
+  return Object.keys(frames).sort().join() === Object.keys(expected).sort().join() &&
+    Object.entries(expected).every(([path, values]) => same(frames[path], values));
+};
+
+module.exports = {BOTH, CARD, CARD_CASES, CASES, EMPTY, FRAME_CASES, NONE, sameFrames, VALUES, same, startServers};

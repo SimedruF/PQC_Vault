@@ -90,6 +90,12 @@ std::string DescribeCard(const EncryptedDatabase::Card& card) {
     return card.label + ", **** " + card.number.substr(card.number.size() - 4);
 }
 
+// The browser sends an exact origin. Anything else is not from our extension.
+bool IsExactOrigin(const std::string& text) {
+    std::string origin;
+    return WebOrigin::Normalize(text, origin) && origin == text;
+}
+
 } // namespace
 
 bool BrowserService::Limiter::Allow(double now) {
@@ -145,10 +151,9 @@ std::optional<std::string> BrowserService::Handle(std::uint64_t connection,
         error = Error::NotAssociated;
     } else {
         browserName = *name;
-        // The browser sends an exact origin. Anything else is not from our extension.
-        std::string origin;
-        if (!request.origin.empty() &&
-            (!WebOrigin::Normalize(request.origin, origin) || origin != request.origin)) {
+        if ((!request.origin.empty() && !IsExactOrigin(request.origin)) ||
+            (!request.processor.empty() && (!IsExactOrigin(request.processor) ||
+                                            request.processor == request.origin))) {
             error = Error::BadRequest;
         } else if ((request.command == Command::GetPassword ||
                     request.command == Command::CheckLogin) && !passwords_.Allow(now)) {
@@ -299,7 +304,7 @@ std::optional<BrowserService::Approval> BrowserService::PendingApproval() const 
     }
     const Request& request = pending_->request;
     return Approval{pending_->number, request.command, pending_->browser, request.code, request.origin,
-                    pending_->subject};
+                    request.processor, pending_->subject};
 }
 
 Error BrowserService::Approve(const Pending& pending, EncryptedDatabase& database,

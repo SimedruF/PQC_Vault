@@ -54,7 +54,7 @@ la o cerere din care `id` nu poate fi citit nu conține `id`.
 | `update-login` | `token`, `origin`, `entry`, `password` | confirmare; cere aprobare în aplicație |
 | `generate-password` | `token`, `length` (8–128), `symbols` (boolean) | `password` |
 | `find-cards` | `token`, `origin` | `cards`: `entry`, `label`, `digits` (ultimele 4), `expires` (`MM/YYYY`); `truncated` |
-| `get-card` | `token`, `origin`, `entry` | `number`, `holder`, `month`, `year`; cere **întotdeauna** aprobare în aplicație |
+| `get-card` | `token`, `origin`, `entry`; opțional `processor` | `number`, `holder`, `month`, `year`; cere **întotdeauna** aprobare în aplicație |
 | `lock` | `token` | confirmare |
 
 Erori: `bad_request`, `unsupported_version`, `locked`, `not_running`,
@@ -120,6 +120,12 @@ răspunde cu `bad_request` la cererile noi.
   dacă pagina cere un card, dar PQCWallet nu poate verifica asta: un browser aprobat poate
   afla oricând numele, ultimele 4 cifre și expirarea cardurilor.
 - CVV-ul nu există în seif, deci nu poate fi trimis.
+- `processor` este adresa cadrului care primește cardul, dacă nu este a magazinului din
+  `origin`. Trebuie să fie tot o adresă exactă, diferită de `origin`; altfel răspunsul este
+  `bad_request`. Fereastra arată ambele adrese. Este singurul câmp opțional: o aplicație mai
+  veche răspunde cu `bad_request` numai la cererile care îl conțin.
+- Lista procesatorilor este în extensie (`src/processors.js`). PQCWallet nu o verifică și nu
+  știe dacă cadrul există; arată numai ce declară browserul aprobat.
 
 ## Blocare și limite
 

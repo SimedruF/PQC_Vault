@@ -76,7 +76,7 @@ process.stdin.on("data", (data) => {
   if (input.length < 4 || input.length < 4 + input.readUInt32LE(0)) return;
   const request = JSON.parse(input.subarray(4, 4 + input.readUInt32LE(0)));
   input = Buffer.alloc(0);
-  log(`${request.type} ${request.origin ?? ""}`);
+  log(`${request.type} ${request.origin ?? ""} ${request.processor ?? ""}`.trimEnd());
   const result = answer(request);
   const reply = Buffer.from(JSON.stringify({
     v: 1, id: request.id, ok: typeof result === "object",

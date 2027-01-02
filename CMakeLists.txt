@@ -601,7 +601,7 @@ if(BUILD_TESTING)
             add_test(NAME browser_extension
                      COMMAND ${NODE_EXECUTABLE}
                              ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_extension_test.js)
-            set_tests_properties(browser_extension PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
+            set_tests_properties(browser_extension PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
             add_test(NAME browser_extension_firefox
                      COMMAND ${NODE_EXECUTABLE}
                              ${CMAKE_CURRENT_SOURCE_DIR}/test_files/browser_extension_firefox_test.js)

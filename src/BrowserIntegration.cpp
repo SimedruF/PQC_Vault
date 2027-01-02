@@ -142,13 +142,19 @@ void BrowserIntegration::DrawApproval(EncryptedDatabase* database) {
                                   "Approve only if you are signing in now.");
         } else if (approval->command == BrowserProtocol::Command::GetCard) {
             settings.DialogHeader(Settings::UiIcon::Warning, "Send a payment card?",
-                                  "Approve only if you are paying on this website now. "
-                                  "Check its address.");
+                                  approval->processor.empty()
+                                      ? "Approve only if you are paying on this website now. "
+                                        "Check its address."
+                                      : "Approve only if you are paying on this website now. "
+                                        "Check both addresses.");
         } else {
             settings.DialogHeader(Settings::UiIcon::Warning, "Replace a saved password?",
                                   "The current password will be lost.");
         }
         ImGui::TextWrapped("Website: %s", approval->origin.c_str());
+        if (!approval->processor.empty()) {
+            ImGui::TextWrapped("Sent to its payment frame: %s", approval->processor.c_str());
+        }
         ImGui::TextWrapped(approval->command == BrowserProtocol::Command::GetCard
                                ? "Card: %s" : "Username: %s", approval->subject.c_str());
         ImGui::TextWrapped("Requested by: %s", approval->browser.c_str());

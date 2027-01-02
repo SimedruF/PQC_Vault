@@ -213,9 +213,10 @@ globalThis.pqcWalletPage ??= (() => {
   }
 
   // Returns the fields of a payment form by role, or {reason}. A number alone is not enough:
-  // other forms also ask for the number of some card.
+  // other forms also ask for the number of some card. In a frame of a payment processor every
+  // field may be alone.
   const CARD_TYPES = new Set([...TEXT_TYPES, "number", "password", "month", "select-one"]);
-  function findCardFields() {
+  function findCardFields(alone = false) {
     const all = collect(document, true, [], true)
       .filter((input) => CARD_TYPES.has(input.type))
       .map((input) => ({input, role: cardRole(input)})).filter(({role}) => role);
@@ -229,7 +230,7 @@ globalThis.pqcWalletPage ??= (() => {
       }
       return fields;
     }).filter(({number, expiry, month, code}) =>
-      number && (expiry || month || code || autocomplete(number, "cc-number")));
+      alone || (number && (expiry || month || code || autocomplete(number, "cc-number"))));
     return forms.find((fields) => Object.values(fields).includes(document.activeElement)) ??
       forms[0] ??
       {reason: usable.some(({role}) => role === "code" || role === "expiry") &&
@@ -323,6 +324,25 @@ globalThis.pqcWalletPage ??= (() => {
     }
   }
 
+  // True in a frame of this address that is placed directly in the page, not in another frame.
+  const isFrameOf = (processor) =>
+    window.origin === processor && window !== window.top && window.parent === window.top;
+
+  // The addresses of the visible frames of this page, as the page declares them. They only
+  // tell which access is worth asking for.
+  function frameAddresses(root = document, found = new Set()) {
+    for (const element of root.querySelectorAll("*")) {
+      if (element instanceof HTMLIFrameElement) {
+        if (URL.canParse(element.src) && isVisible(element)) {
+          found.add(new URL(element.src).origin);
+        }
+      } else if (element.shadowRoot) {
+        frameAddresses(element.shadowRoot, found);
+      }
+    }
+    return [...found];
+  }
+
   function plan(origin, find = findFields) {
     if (!isExpected(origin)) {
       return {reason: "page_changed"};
@@ -343,23 +363,28 @@ globalThis.pqcWalletPage ??= (() => {
   }
 
   // Like plan(), for a payment form. A field that the user cannot see is left out.
-  function planCard(origin) {
-    if (!isExpected(origin)) {
+  // With a processor, this is its frame, which may have only some of the fields.
+  function planCard(origin, processor) {
+    if (processor ? !isFrameOf(processor) : !isExpected(origin)) {
       return {reason: "page_changed"};
     }
-    const {reason, code, ...fields} = findCardFields();
+    const {reason, code, ...fields} = findCardFields(Boolean(processor));
     if (reason) {
       return {reason};
     }
-    if (!isReachable(fields.number)) {
+    const main = fields.number ?? Object.values(fields)[0];
+    if (!main) {
+      return {kind: "card", code, fields: {}}; // Only the security code
+    }
+    if (!isReachable(main)) {
       return {reason: "not_visible"};
     }
-    const limit = fields.number.maxLength;
+    const limit = fields.number?.maxLength ?? -1;
     if (limit >= 0 && limit < 12) {
       return {reason: "card_split"};
     }
     const visible = Object.entries(fields).filter(([, input]) => isReachable(input));
-    const {destination, insecure} = destinationOf(fields.number);
+    const {destination, insecure} = destinationOf(main);
     return insecure ? {reason: "insecure_form"}
                     : {kind: "card", destination, code, fields: Object.fromEntries(visible)};
   }
@@ -368,6 +393,25 @@ globalThis.pqcWalletPage ??= (() => {
   function hasCard(origin) {
     const {number, reason} = isExpected(origin) ? findCardFields() : {reason: "page_changed"};
     return number ? {kind: "card"} : {reason};
+  }
+
+  // For a page whose card fields are in frames: the page tells which frames it has, and each
+  // frame tells its address and what it asks for. The background decides which one is trusted.
+  function hasCardFrame(origin) {
+    if (window === window.top) {
+      return isExpected(origin) ? {frames: frameAddresses()} : {};
+    }
+    const {number} = isFrameOf(window.origin) ? findCardFields(true) : {};
+    return number ? {address: window.origin, roles: ["number"]} : {};
+  }
+
+  function scanCardFrame(origin) {
+    if (window === window.top) {
+      return hasCardFrame(origin);
+    }
+    const {kind, destination, fields, reason} = planCard(origin, window.origin);
+    return kind ? {address: window.origin, kind, destination, roles: Object.keys(fields)}
+                : {address: window.origin, reason};
   }
 
   function scanCard(origin) {
@@ -411,7 +455,7 @@ globalThis.pqcWalletPage ??= (() => {
     const {month, year} = card;
     const limit = input.maxLength;
     const hint = compact(input.getAttribute("placeholder") ?? "");
-    const short = year.slice(2);
+    const short = year?.slice(2);
     if (input.type === "month") {
       return role === "expiry" ? `${year}-${month}` : undefined;
     }
@@ -425,20 +469,28 @@ globalThis.pqcWalletPage ??= (() => {
     return limit >= 0 && text.length > limit ? undefined : text;
   }
 
+  // What each field needs. A frame receives only the data of its own fields.
+  const CARD_DATA = {number: ["number"], expiry: ["month", "year"], month: ["month"],
+                     year: ["year"], holder: ["holder"]};
+
   // Returns "ok", "partial" if the user has to complete the rest, or a reason. As for a
   // login, everything is checked again after each event of the page.
-  function fillCard({origin, destination, card}) {
-    const found = planCard(origin);
+  function fillCard({origin, processor, destination, card}) {
+    const found = planCard(origin, processor);
     if (found.kind !== "card" || found.destination !== destination) {
       return found.reason ?? "page_changed";
     }
-    if (cardText(found.fields.number, "number", card) === undefined) {
+    if (card.number && !found.fields.number) {
+      return "page_changed";
+    }
+    if (card.number && cardText(found.fields.number, "number", card) === undefined) {
       return "card_split";
     }
     let complete = true;
-    for (const role of ["number", "expiry", "month", "year", "holder"]) {
+    let filled = false;
+    for (const [role, needed] of Object.entries(CARD_DATA)) {
       const input = found.fields[role];
-      if (!input || (role === "holder" && !card.holder)) {
+      if (!input || !needed.every((name) => card[name])) {
         continue;
       }
       const isList = input instanceof HTMLSelectElement;
@@ -459,6 +511,10 @@ globalThis.pqcWalletPage ??= (() => {
         input.value = value;
       }
       announce(input);
+      filled = true;
+    }
+    if (!filled && complete) {
+      return "page_changed"; // The fields found before are gone
     }
     if (found.code?.isConnected) {
       found.code.focus({preventScroll: true}); // The user types it
@@ -499,6 +555,7 @@ globalThis.pqcWalletPage ??= (() => {
   const readTyped = (origin) =>
     isExpected(origin) ? readLogin(document.activeElement?.form ?? undefined) : {};
 
-  return {findFields, scan, scanNew, hasCard, scanCard, fill, fillCard, readLogin, readTyped, asksLogin, isPassword};
+  return {findFields, scan, scanNew, hasCard, scanCard, hasCardFrame,
+          scanCardFrame, fill, fillCard, readLogin, readTyped, asksLogin, isPassword};
 })();
 undefined;

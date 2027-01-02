@@ -1,5 +1,6 @@
 import {describe} from "./messages.js";
 import {request, savedToken} from "./native.js";
+import {allowedProcessors} from "./processors.js";
 
 const PAGE_ACCESS = {origins: ["https://*/*"]};
 const element = (id) => document.getElementById(id);
@@ -77,7 +78,26 @@ for (const id of FEATURES) {
       await chrome.permissions.remove(PAGE_ACCESS);
     }
     await showFeatures();
+    await showProcessors();
   });
+}
+
+// Access to the frames of payment processors, given from the popup
+async function showProcessors() {
+  const all = await chrome.permissions.contains(PAGE_ACCESS);
+  const allowed = all ? [] : await allowedProcessors();
+  element("processors").hidden = allowed.length === 0;
+  element("frames").replaceChildren(...allowed.map(({name, access}) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.textContent = "Remove";
+    button.addEventListener("click", async () => {
+      await chrome.permissions.remove({origins: [access]});
+      await showProcessors();
+    });
+    item.append(name, " ", button);
+    return item;
+  }));
 }
 
 async function showNever() {
@@ -97,6 +117,7 @@ async function showNever() {
 }
 
 await showFeatures();
+await showProcessors();
 await showNever();
 const [{shortcut}] = await chrome.commands.getAll();
 element("shortcut").textContent = shortcut

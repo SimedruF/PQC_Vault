@@ -22,7 +22,8 @@ enum Field : unsigned {
     PASSWORD = 1U << 6U,
     TITLE = 1U << 7U,
     LENGTH = 1U << 8U,
-    SYMBOLS = 1U << 9U
+    SYMBOLS = 1U << 9U,
+    PROCESSOR = 1U << 10U // May be missing
 };
 
 struct CommandInfo {
@@ -41,7 +42,7 @@ constexpr CommandInfo COMMANDS[] = {
     {Command::UpdateLogin, "update-login", TOKEN | ORIGIN | ENTRY | PASSWORD},
     {Command::GeneratePassword, "generate-password", TOKEN | LENGTH | SYMBOLS},
     {Command::FindCards, "find-cards", TOKEN | ORIGIN},
-    {Command::GetCard, "get-card", TOKEN | ORIGIN | ENTRY},
+    {Command::GetCard, "get-card", TOKEN | ORIGIN | ENTRY | PROCESSOR},
     {Command::Lock, "lock", TOKEN},
 };
 
@@ -248,6 +249,8 @@ Error BrowserProtocol::Parse(const std::string& text, Request& request) {
         (!needs(TITLE) || take(object.strings, "title", request.title)) &&
         (!needs(LENGTH) || take(object.numbers, "length", length)) &&
         (!needs(SYMBOLS) || take(object.booleans, "symbols", request.symbols));
+    const bool framed = needs(PROCESSOR) &&
+                        take(object.strings, "processor", request.processor);
     const bool valid = present && object.strings.empty() && object.numbers.empty() &&
         object.booleans.empty() &&
         (!needs(TOKEN) || IsHex(request.token, 64)) &&
@@ -255,6 +258,7 @@ Error BrowserProtocol::Parse(const std::string& text, Request& request) {
         (!needs(CODE) || (request.code.size() == 6 &&
                           request.code.find_first_not_of("0123456789") == std::string::npos)) &&
         (!needs(ORIGIN) || IsLine(request.origin, 1, MAX_ORIGIN_BYTES)) &&
+        (!framed || IsLine(request.processor, 1, MAX_ORIGIN_BYTES)) &&
         (!needs(ENTRY) || IsHex(request.entry, 32)) &&
         (!needs(USERNAME) || IsLine(request.username, 1, MAX_TEXT_BYTES)) &&
         (!needs(PASSWORD) || IsLine(request.password, 1, MAX_PASSWORD_BYTES)) &&

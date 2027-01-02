@@ -2,6 +2,7 @@
 // page, and PQC Wallet checks it again.
 
 import {WalletError, authorized} from "./native.js";
+import {findProcessor} from "./processors.js";
 import * as typed from "./typed.js";
 
 // Content scripts must not be able to read the token.
@@ -56,12 +57,55 @@ async function findTarget(tabId, origin, name = "scan") {
   return found;
 }
 
+// The card fields of a payment processor: one frame with all of them, or one for each. All
+// must have the same address, which the user sees in PQC Wallet.
+async function findCardFrames(tabId, origin, name) {
+  const frames = await askFrames(tabId, origin, name);
+  const fields = frames.filter(({result}) => findProcessor(result?.address));
+  const numbers = fields.filter(({result}) => result.roles?.includes("number") &&
+                                              !result.destination);
+  if (numbers.length > 1) {
+    throw new WalletError("card_unclear");
+  }
+  if (numbers.length === 1) {
+    const processor = numbers[0].result.address;
+    return {processor, frames: [numbers[0], ...fields.filter((frame) =>
+      frame !== numbers[0] && frame.result.address === processor && !frame.result.destination)]};
+  }
+  const reason = fields.map(({result}) => result.reason)
+    .find((reason) => reason === "not_visible" || reason === "card_split");
+  if (reason) {
+    throw new WalletError(reason);
+  }
+  const {frames: addresses = []} = frames.find(({frameId}) => frameId === 0)?.result ?? {};
+  const known = addresses.map(findProcessor).find(Boolean);
+  if (known && !await chrome.permissions.contains({origins: [known.access]})) {
+    return {access: known.access, name: known.name};
+  }
+  throw new WalletError("no_card_fields");
+}
+
+// The payment form of the page itself or, if it has none, the frames of a processor
+async function findPayment(tabId, origin, name) {
+  try {
+    return {form: await findTarget(tabId, origin, name)};
+  } catch (error) {
+    if (error.code !== "no_card_fields") {
+      throw error;
+    }
+    return findCardFrames(tabId, origin, `${name}Frame`);
+  }
+}
+
 // The cards are requested only for a page that asks for one.
 async function cards({tabId}) {
   const origin = await tabOrigin(tabId);
-  await findTarget(tabId, origin, "hasCard");
+  const {processor, access, name} = await findPayment(tabId, origin, "hasCard");
+  if (access) {
+    return {origin, access, name}; // The user decides
+  }
   const {cards, truncated} = await authorized("find-cards", {origin});
-  return {origin, cards, truncated};
+  return {origin, processor, cards, truncated};
 }
 
 // PQC Wallet always asks the user before it sends a card.
@@ -69,18 +113,57 @@ async function fillCard({tabId, origin, entry, destination}) {
   if (await tabOrigin(tabId) !== origin) {
     throw new WalletError("page_changed");
   }
-  const found = await findTarget(tabId, origin, "scanCard");
-  const {destination: actual} = found.result;
+  const {form, processor, frames} = await findPayment(tabId, origin, "scanCard");
+  if (!form && !processor) {
+    throw new WalletError("no_card_fields");
+  }
+  const actual = form?.result.destination;
   if (actual && actual !== destination) {
     return {destination: actual};
   }
-  const {number, holder, month, year} = await authorized("get-card", {origin, entry});
-  const result = await write(tabId, origin, found, {card: {number, holder, month, year}},
-                             "fillCard");
+  const {number, holder, month, year} = await authorized(
+    "get-card", {origin, entry, ...(processor ? {processor} : {})});
+  const card = {number, holder, month, year};
+  const result = form ? await write(tabId, origin, form, {card}, "fillCard")
+                      : await fillFrames(tabId, origin, processor, frames, card);
   if (result === "partial") {
     await mark(tabId, "!");
   }
   return {filled: "card", partial: result === "partial"};
+}
+
+// Gives each frame only the data of its own fields, and nothing twice.
+async function fillFrames(tabId, origin, processor, frames, {number, holder, month, year}) {
+  const rest = {number: {number}, expiry: {month, year}, month: {month}, year: {year},
+                holder: {holder}};
+  let complete = true;
+  for (const frame of frames) {
+    const card = {};
+    for (const role of frame.result.roles ?? []) {
+      Object.assign(card, rest[role]);
+      delete rest[role];
+      if (role === "expiry") {
+        delete rest.month;
+        delete rest.year;
+      } else if (role === "month" || role === "year") {
+        delete rest.expiry;
+      }
+    }
+    if (!Object.values(card).some(Boolean)) {
+      continue;
+    }
+    try {
+      const result = await write(tabId, origin, frame, {processor, card}, "fillCard");
+      complete &&= result === "ok";
+    } catch (error) {
+      if (card.number) {
+        throw error;
+      }
+      complete = false; // The number is already there
+    }
+  }
+  const dated = !rest.expiry && (!rest.month === !rest.year);
+  return complete && dated ? "ok" : "partial";
 }
 
 async function fill({tabId, origin, entry, username, destination}) {

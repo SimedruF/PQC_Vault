@@ -91,6 +91,8 @@ void TestParser() {
         Message("generate-password", token + R"(,"length":20,"symbols":true)"),
         Message("find-cards", token + "," + origin),
         Message("get-card", token + "," + origin + "," + entry),
+        Message("get-card", token + "," + origin + "," + entry + "," +
+                                Field("processor", "https://js.stripe.com")),
         Message("lock", token),
     };
     for (const auto& text : valid) {
@@ -117,6 +119,11 @@ void TestParser() {
         {"list of cards without an address", Message("find-cards", token)},
         {"card with an invalid identifier",
          Message("get-card", token + "," + origin + "," + Field("entry", "card_1"))},
+        {"card for an empty processor",
+         Message("get-card", token + "," + origin + "," + entry + "," + Field("processor", ""))},
+        {"password for a processor",
+         Message("get-password", token + "," + origin + "," + entry + "," +
+                                     Field("processor", "https://js.stripe.com"))},
         {"duplicate field", Message("find-logins", token + "," + origin + "," + origin)},
         {"duplicate with another type", Message("lock", token + ",\"token\":1")},
         {"duplicate type", Message("status", Field("type", "lock"))},
@@ -458,6 +465,7 @@ void TestService(const std::filesystem::path& directory) {
               service.PendingApproval()->origin == ORIGIN &&
               service.PendingApproval()->browser == "Test browser",
           "a card waits for the user, with the address");
+    Check(service.PendingApproval()->processor.empty(), "  and without a processor");
     Check(IsError(ask(getCard), "rate_limited"), "one question at a time for cards too");
     decided = service.Decide(false, &database, now - 61.0);
     Check(IsError(decided->text, "denied") && !Contains(decided->text, "4242"),
@@ -468,6 +476,21 @@ void TestService(const std::filesystem::path& directory) {
               Value(decided->text, "holder") == card.holder &&
               Value(decided->text, "month") == "08" && Value(decided->text, "year") == "2031" &&
               !Contains(decided->text, "note"), "an approved card is sent without its notes");
+    Check(!ask(Message("get-card", site + "," + Field("entry", card.id) + "," +
+                                       Field("processor", "https://js.stripe.com"))) &&
+              service.PendingApproval()->origin == ORIGIN &&
+              service.PendingApproval()->processor == "https://js.stripe.com",
+          "the question about a frame has both addresses");
+    decided = service.Decide(true, &database, now);
+    Check(IsOk(decided->text) && Value(decided->text, "number") == card.number,
+          "  and an approved card is sent");
+    for (const auto& address : std::vector<std::string>{
+             "http://js.stripe.com", "https://js.stripe.com/", "https://JS.stripe.com", "stripe",
+             ORIGIN}) {
+        Check(IsError(ask(Message("get-card", site + "," + Field("entry", card.id) + "," +
+                                                  Field("processor", address))), "bad_request") &&
+                  !service.PendingApproval(), "no question for the processor " + address);
+    }
     ask(getCard);
     decided = service.Expire(&database, now + 60.0);
     Check(IsError(decided->text, "timeout"), "an unanswered card is not sent");
