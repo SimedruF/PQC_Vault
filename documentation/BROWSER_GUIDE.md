@@ -35,12 +35,24 @@ Nu șterge `build/browser_extension/`: browserul citește extensia de acolo.
 | Vrei să | Faci |
 |---|---|
 | completezi un login | `Alt+Shift+L` în pagină, apoi Enter sau alege contul |
+| completezi un card | pe pagina de plată, `Alt+Shift+L`, alege cardul, verifică adresa în PQCWallet și aprobă; tastezi CVV-ul |
 | salvezi un cont | răspunde la „Save this login?” sau alege „Save what I typed” înainte de trimitere |
 | creezi o parolă nouă | în extensie, „New account or new password”, „Generate and fill” |
 | imporți parolele din browser | în PQCWallet: Password vault, Database, „Import from Browser” ([detalii](CSV_IMPORT.md)) |
 | oprești accesul unui browser | în PQCWallet: Settings, „Approved browsers”, „Revoke” |
 
 PQCWallet trebuie să fie deschis și deblocat.
+
+### Carduri
+
+Cardurile se adaugă în PQCWallet: „Cards”, în meniul din stânga. Extensia nu le poate adăuga.
+
+- Fiecare folosire cere aprobare în PQCWallet și nu poate fi dezactivată. **Citește adresa
+  înainte de a aproba:** un card funcționează și pe un magazin fals.
+- CVV-ul nu este stocat. Extensia nu apasă butonul de plată.
+- Multe magazine pun câmpurile cardului într-un cadru al procesatorului de plăți. Acolo
+  completarea nu merge încă; folosește „Copy Number” din PQCWallet.
+- Până la un audit independent, folosește un card virtual cu limită mică.
 
 ## Riscuri, pe scurt
 
@@ -87,4 +99,5 @@ browser.
 | „This browser is not approved” | apasă din nou „Connect” |
 | „Denied in PQC Wallet” la conectare | există deja 16 browsere aprobate; revocă unul |
 | „No accounts for this exact address” | adresa salvată în seif; subdomeniile sunt adrese diferite |
+| „No card field was found” | formularul este într-un cadru al procesatorului; folosește „Copy Number” |
 | extensia nu s-a schimbat după actualizare | „Reload” în pagina de extensii |

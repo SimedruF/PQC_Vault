@@ -85,6 +85,11 @@ Error LoadEntry(const EncryptedDatabase& database, const Request& request,
                : Error::OriginMismatch;
 }
 
+// How the user recognizes a card, without its full number.
+std::string DescribeCard(const EncryptedDatabase::Card& card) {
+    return card.label + ", **** " + card.number.substr(card.number.size() - 4);
+}
+
 } // namespace
 
 bool BrowserService::Limiter::Allow(double now) {
@@ -122,7 +127,7 @@ std::optional<std::string> BrowserService::Handle(std::uint64_t connection,
     }
 
     std::string browserName;
-    std::string username; // Of the entry that an update would change
+    std::string subject; // What the question is about
     std::string reply;
     bool wait = false;
     if (locked) {
@@ -150,6 +155,16 @@ std::optional<std::string> BrowserService::Handle(std::uint64_t connection,
             error = Error::RateLimited;
         } else if (request.command == Command::SaveLogin && !saves_.Allow(now)) {
             error = Error::RateLimited;
+        } else if (request.command == Command::GetCard) {
+            EncryptedDatabase::Card card;
+            if (!database->getCard(request.entry, card)) {
+                error = Error::NotFound;
+            } else if (pending_ || !approvals_.Allow(now)) {
+                error = Error::RateLimited;
+            } else {
+                wait = true;
+                subject = DescribeCard(card);
+            }
         } else if (request.command == Command::UpdateLogin ||
                    (request.command == Command::GetPassword && confirm_passwords_)) {
             EncryptedDatabase::Entry entry;
@@ -163,14 +178,14 @@ std::optional<std::string> BrowserService::Handle(std::uint64_t connection,
             }
             if (error == Error::None) {
                 wait = true;
-                username = entry.username;
+                subject = entry.username;
             }
         } else {
             error = Execute(request, *database, reply);
         }
     }
     if (wait) {
-        pending_ = Pending{connection, request, browserName, username,
+        pending_ = Pending{connection, request, browserName, subject,
                            now + APPROVAL_SECONDS, ++questions_};
         return std::nullopt;
     }
@@ -256,6 +271,15 @@ Error BrowserService::Execute(const Request& request, EncryptedDatabase& databas
             reply = BrowserProtocol::OkReply(request.id, {{"password", password}});
             return Error::None;
         }
+        case Command::FindCards: {
+            std::vector<BrowserProtocol::Card> cards;
+            for (const auto& card : database.listCards()) {
+                cards.push_back({card.id, card.label, card.last_digits,
+                                 card.exp_month + "/" + card.exp_year});
+            }
+            reply = BrowserProtocol::CardsReply(request.id, cards);
+            return Error::None;
+        }
         case Command::Lock:
             lock_requested_ = true;
             reply = BrowserProtocol::OkReply(request.id);
@@ -263,6 +287,7 @@ Error BrowserService::Execute(const Request& request, EncryptedDatabase& databas
         case Command::Status:
         case Command::Associate:
         case Command::UpdateLogin:
+        case Command::GetCard:
             break; // Answered by the caller
     }
     return Error::Internal;
@@ -274,7 +299,7 @@ std::optional<BrowserService::Approval> BrowserService::PendingApproval() const 
     }
     const Request& request = pending_->request;
     return Approval{pending_->number, request.command, pending_->browser, request.code, request.origin,
-                    pending_->username};
+                    pending_->subject};
 }
 
 Error BrowserService::Approve(const Pending& pending, EncryptedDatabase& database,
@@ -300,12 +325,22 @@ Error BrowserService::Approve(const Pending& pending, EncryptedDatabase& databas
     if (!FindBrowser(database, request.token)) {
         return Error::NotAssociated;
     }
+    if (request.command == Command::GetCard) {
+        EncryptedDatabase::Card card;
+        if (!database.getCard(request.entry, card) || DescribeCard(card) != pending.subject) {
+            return Error::NotFound;
+        }
+        reply = BrowserProtocol::OkReply(
+            request.id, {{"number", card.number}, {"holder", card.holder},
+                         {"month", card.exp_month}, {"year", card.exp_year}});
+        return Error::None;
+    }
     EncryptedDatabase::Entry entry;
     const Error error = LoadEntry(database, request, entry);
     if (error != Error::None) {
         return error;
     }
-    if (entry.username != pending.username) {
+    if (entry.username != pending.subject) {
         return Error::NotFound;
     }
     if (request.command == Command::GetPassword) {

@@ -1,6 +1,6 @@
 # Extensia de browser PQC Wallet
 
-Completează și salvează conturi în PQCWallet, de pe același calculator. Comunică prin
+Completează conturi și carduri din PQCWallet și salvează conturi, pe același calculator. Comunică prin
 [pqcwallet-bridge](../browser_bridge/README.md). Nu are server, analytics sau resurse externe.
 Riscurile sunt descrise în
 [BROWSER_THREAT_MODEL.md](../documentation/BROWSER_THREAT_MODEL.md).
@@ -41,6 +41,19 @@ legătură.
 - Opțional, din „Connection and options”, poți afișa o iconiță în câmpurile de login. Ea
   numai deschide lista de conturi.
 
+### Carduri
+
+Dacă pagina cere un card, popup-ul arată cardurile din seif: numele, ultimele 4 cifre și
+expirarea. Alege unul și aprobă în PQCWallet; apoi tastezi CVV-ul. Butonul „Payment cards”
+spune de ce nu apar carduri.
+
+- Recunoaște atributele `autocomplete` (`cc-number` etc.) sau numele și etichetele câmpurilor, în
+  engleză și română. Numărul singur nu este suficient: trebuie să existe și expirarea sau CVV-ul.
+- Completează numărul, titularul și expirarea, inclusiv din liste. CVV-ul nu este completat.
+- Nu completează un număr împărțit în mai multe câmpuri.
+- Dacă nu poate completa tot, de exemplu lista nu conține anul cardului, o spune.
+- Câmpurile pentru CVV sau numărul cardului nu sunt tratate ca parole, chiar dacă arată așa.
+
 ### Salvare
 
 - **Automat (opțional):** activează „Offer to save a login after you sign in” din
@@ -70,17 +83,17 @@ Parolele salvate deja în browser se importă din PQCWallet:
 
 - pagina nu este HTTPS, este izolată cu `sandbox` sau s-a schimbat între timp;
 - câmpul este ascuns, transparent, prea mic, în afara paginii sau acoperit;
-- câmpul este într-un cadru (iframe) de pe alt site;
+- câmpul este într-un cadru (iframe) de pe alt site, cum fac mulți procesatori de plăți;
 - formularul cere o parolă nouă;
 - formularul trimite datele fără HTTPS. Dacă le trimite la altă adresă HTTPS, extensia
   arată adresa și cere confirmarea.
 
-Parola este cerută de la PQCWallet numai după aceste verificări. Ele sunt repetate imediat
+Parola sau cardul este cerut de la PQCWallet numai după aceste verificări. Ele sunt repetate imediat
 înainte de completare.
 
 ## Limite
 
-- După completare, orice script al paginii poate citi parola.
+- După completare, orice script al paginii poate citi parola sau cardul.
 - Un script poate trimite datele oriunde; este verificată numai adresa din formular.
 - Un element opac care nu primește clicuri (`pointer-events: none`) poate acoperi câmpul
   fără să fie observat.

@@ -1,4 +1,4 @@
-// Runs in the page, isolated from its scripts. Finds login fields and fills them.
+// Runs in the page, isolated from its scripts. Finds login and card fields and fills them.
 // Nothing here runs by itself: the background calls it after the user chose something in the
 // popup; icon.js and capture.js only if the user gave access to every page.
 //
@@ -17,10 +17,56 @@ globalThis.pqcWalletPage ??= (() => {
     "new", "newpassword", "confirm", "confirmation", "confirmpassword", "repeat", "retype",
     "verify", "again", "noua", "confirma", "repeta"]);
 
+  // What a payment form asks for, from its hints reduced to letters and digits.
+  const CARD_ROLES = [
+    ["number", /(card|cc)(num|no$|nr$)|^pan$|num[ae]r(ul)?(de|pe)?(card|cc)/],
+    ["expiry", /mm(yy|aa)(yy|aa)?$|exp(iry|iration|ires|ira|irare|irarii)?(date|data)?$|valid(thru|until|to)/],
+    ["month", /^mm$|(exp|valid|card|cc)[a-z]*(month|mm)$|luna(expir|$)/],
+    ["year", /^(yy|aa)(yy|aa)?$|(exp|valid|card|cc)[a-z]*(year|yr|yy)$|an(ul)?expir|^anul$/],
+    ["holder", /cardholder|holdername|(name|nume)[a-z]*card|(card|cc)(name|owner)|titular|detinator/],
+  ];
+  const CARD_CODE = /cvv|cvc|(^|card|cc)csc|securitycode|cod(ul)?(de)?securitate|cardverification/;
+  const OTHER_CARD = /gift|cadou|loyalty|fidel|voucher|coupon|member|library|idcard|healthcard|phonecard/;
+  const CARD_HINTS = {"cc-number": "number", "cc-exp": "expiry", "cc-exp-month": "month",
+                      "cc-exp-year": "year", "cc-name": "holder", "cc-csc": "code"};
+  const compact = (text) =>
+    text.normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+  // number, expiry, month, year, holder, or code for the security code, which is never filled
+  function cardRole(input) {
+    for (const [hint, role] of Object.entries(CARD_HINTS)) {
+      if (autocomplete(input, hint)) {
+        return role;
+      }
+    }
+    const hints = [input.getAttribute("name"), input.id, input.getAttribute("aria-label"),
+                   ...[...input.labels ?? []].map((label) => label.textContent),
+                   input.getAttribute("placeholder")]
+      .filter((text) => text && text.length < 100).map(compact);
+    if (hints.some((hint) => OTHER_CARD.test(hint))) {
+      return undefined;
+    }
+    if (hints.some((hint) => CARD_CODE.test(hint))) {
+      return "code";
+    }
+    for (const hint of hints) {
+      const found = CARD_ROLES.find(([, pattern]) => pattern.test(hint));
+      if (found) {
+        return found[0];
+      }
+    }
+    return undefined;
+  }
+
+  // Payment forms often hide the security code or the card number like a password. Those
+  // are not logins: they must never be saved, or receive the password of an account.
+  const isSecret = (input) =>
+    input.type === "password" && !["code", "number"].includes(cardRole(input));
+
   // Fields that were once password fields: a page may show the password as plain text.
   const wasPassword = new WeakSet();
   const isPassword = (input) => {
-    if (input.type === "password") {
+    if (isSecret(input)) {
       wasPassword.add(input);
     }
     return wasPassword.has(input);
@@ -65,12 +111,13 @@ globalThis.pqcWalletPage ??= (() => {
     return hits.length >= 2;
   }
 
-  function collect(root, deep, inputs = []) {
+  function collect(root, deep, inputs = [], lists = false) {
     for (const element of root.querySelectorAll(deep ? "*" : "input")) {
-      if (element instanceof HTMLInputElement) {
+      if (element instanceof HTMLInputElement ||
+          (lists && element instanceof HTMLSelectElement)) {
         inputs.push(element);
       } else if (element.shadowRoot) {
-        collect(element.shadowRoot, deep, inputs);
+        collect(element.shadowRoot, deep, inputs, lists);
       }
     }
     return inputs;
@@ -114,15 +161,15 @@ globalThis.pqcWalletPage ??= (() => {
   function findFields(deep = true) {
     const all = collect(document, deep);
     const usable = all.filter((input) =>
-      (input.type === "password" || TEXT_TYPES.has(input.type)) &&
+      (isSecret(input) || TEXT_TYPES.has(input.type)) &&
       !input.matches(":disabled") && !input.readOnly && isVisible(input));
-    const passwords = usable.filter((input) => input.type === "password");
+    const passwords = usable.filter(isSecret);
     const texts = usable.filter((input) => input.type !== "password" &&
                                            input.getAttribute("role") !== "searchbox");
     if (passwords.length === 0) {
       const username = texts.find((input) => autocomplete(input, "username")) ??
                        texts.find(isUsername);
-      const hidden = all.some((input) => input.type === "password");
+      const hidden = all.some(isSecret);
       return username ? {username} : {reason: hidden ? "not_visible" : "no_fields"};
     }
 
@@ -153,7 +200,7 @@ globalThis.pqcWalletPage ??= (() => {
   // Returns {passwords}: where a generated password belongs, with its confirmation.
   function findNewPasswords() {
     const usable = collect(document, true)
-      .filter((input) => input.type === "password" && isUsable(input));
+      .filter((input) => isSecret(input) && isUsable(input));
     const groups = [...new Set(usable.map(scopeOf))].map((group) => {
       const own = usable.filter((input) => scopeOf(input) === group);
       const fresh = own.filter((input) => !isCurrent(input));
@@ -163,6 +210,30 @@ globalThis.pqcWalletPage ??= (() => {
       groups.find((fresh) => fresh.some((input) => autocomplete(input, "new-password"))) ??
       groups.find((fresh) => fresh.length === 2) ?? groups[0];
     return passwords ? {passwords} : {reason: "no_new_password"};
+  }
+
+  // Returns the fields of a payment form by role, or {reason}. A number alone is not enough:
+  // other forms also ask for the number of some card.
+  const CARD_TYPES = new Set([...TEXT_TYPES, "number", "password", "month", "select-one"]);
+  function findCardFields() {
+    const all = collect(document, true, [], true)
+      .filter((input) => CARD_TYPES.has(input.type))
+      .map((input) => ({input, role: cardRole(input)})).filter(({role}) => role);
+    const usable = all.filter(({input}) => isUsable(input));
+    const forms = [...new Set(usable.map(({input}) => scopeOf(input)))].map((scope) => {
+      const fields = {};
+      for (const {input, role} of usable) {
+        if (scopeOf(input) === scope) {
+          fields[role] ??= input;
+        }
+      }
+      return fields;
+    }).filter(({number, expiry, month, code}) =>
+      number && (expiry || month || code || autocomplete(number, "cc-number")));
+    return forms.find((fields) => Object.values(fields).includes(document.activeElement)) ??
+      forms[0] ??
+      {reason: usable.some(({role}) => role === "code" || role === "expiry") &&
+               all.some(({role}) => role === "number") ? "not_visible" : "no_card_fields"};
   }
 
   // What the user typed, near this element or in the first form with a password. Of several
@@ -271,6 +342,39 @@ globalThis.pqcWalletPage ??= (() => {
                                                    : fields.password ? "password" : "username"};
   }
 
+  // Like plan(), for a payment form. A field that the user cannot see is left out.
+  function planCard(origin) {
+    if (!isExpected(origin)) {
+      return {reason: "page_changed"};
+    }
+    const {reason, code, ...fields} = findCardFields();
+    if (reason) {
+      return {reason};
+    }
+    if (!isReachable(fields.number)) {
+      return {reason: "not_visible"};
+    }
+    const limit = fields.number.maxLength;
+    if (limit >= 0 && limit < 12) {
+      return {reason: "card_split"};
+    }
+    const visible = Object.entries(fields).filter(([, input]) => isReachable(input));
+    const {destination, insecure} = destinationOf(fields.number);
+    return insecure ? {reason: "insecure_form"}
+                    : {kind: "card", destination, code, fields: Object.fromEntries(visible)};
+  }
+
+  // Only tells whether the page asks for a card; does not scroll it.
+  function hasCard(origin) {
+    const {number, reason} = isExpected(origin) ? findCardFields() : {reason: "page_changed"};
+    return number ? {kind: "card"} : {reason};
+  }
+
+  function scanCard(origin) {
+    const {kind, destination, reason} = planCard(origin);
+    return {kind, destination, reason};
+  }
+
   function scan(origin) {
     const {kind, destination, reason} = plan(origin);
     return {kind, destination, reason};
@@ -283,6 +387,85 @@ globalThis.pqcWalletPage ??= (() => {
             username: kind && readLogin(passwords[0]).username};
   }
 
+  const announce = (input) => {
+    input.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}));
+    input.dispatchEvent(new Event("change", {bubbles: true}));
+  };
+
+  // The option for a month or a year, whatever values the page uses for them.
+  function findOption(list, role, {month, year}) {
+    const options = [...list.options];
+    const wanted = role === "month" ? [Number(month)] : [Number(year), Number(year) % 100];
+    const starts = (text) => /^\d+/.test(text.trim()) && wanted.includes(parseInt(text, 10));
+    const named = options.find((option) => starts(option.text));
+    if (named || role !== "month") {
+      return named ?? options.find((option) => starts(option.value));
+    }
+    // Names of months, maybe after a title such as "Month"
+    return options.length === 12 || options.length === 13
+      ? options.at(Number(month) - 13) : undefined;
+  }
+
+  // The text that a field expects, or undefined if that is not clear.
+  function cardText(input, role, card) {
+    const {month, year} = card;
+    const limit = input.maxLength;
+    const hint = compact(input.getAttribute("placeholder") ?? "");
+    const short = year.slice(2);
+    if (input.type === "month") {
+      return role === "expiry" ? `${year}-${month}` : undefined;
+    }
+    let text = {number: card.number, holder: card.holder, month}[role];
+    if (role === "year") {
+      text = limit === 2 || /^(yy|aa)$/.test(hint) ? short : year;
+    } else if (role === "expiry") {
+      text = limit === 4 ? month + short
+        : /(yyyy|aaaa)$/.test(hint) ? `${month}/${year}` : `${month}/${short}`;
+    }
+    return limit >= 0 && text.length > limit ? undefined : text;
+  }
+
+  // Returns "ok", "partial" if the user has to complete the rest, or a reason. As for a
+  // login, everything is checked again after each event of the page.
+  function fillCard({origin, destination, card}) {
+    const found = planCard(origin);
+    if (found.kind !== "card" || found.destination !== destination) {
+      return found.reason ?? "page_changed";
+    }
+    if (cardText(found.fields.number, "number", card) === undefined) {
+      return "card_split";
+    }
+    let complete = true;
+    for (const role of ["number", "expiry", "month", "year", "holder"]) {
+      const input = found.fields[role];
+      if (!input || (role === "holder" && !card.holder)) {
+        continue;
+      }
+      const isList = input instanceof HTMLSelectElement;
+      const value = isList ? findOption(input, role, card) : cardText(input, role, card);
+      if (value === undefined) {
+        complete = false;
+        continue;
+      }
+      input.focus({preventScroll: true});
+      const target = destinationOf(input);
+      if (!isUsable(input) || !isReachable(input) || cardRole(input) !== role ||
+          target.insecure || target.destination !== destination) {
+        return "page_changed";
+      }
+      if (isList) {
+        value.selected = true;
+      } else {
+        input.value = value;
+      }
+      announce(input);
+    }
+    if (found.code?.isConnected) {
+      found.code.focus({preventScroll: true}); // The user types it
+    }
+    return complete ? "ok" : "partial";
+  }
+
   // Runs without interruption, except for the event handlers of the page. They may change
   // anything, so the field is checked again after each of them.
   function fill({origin, kind, destination, username, password}) {
@@ -293,14 +476,13 @@ globalThis.pqcWalletPage ??= (() => {
     const write = (input, type, value) => {
       input.focus({preventScroll: true});
       const target = destinationOf(input);
-      if ((type === "password") !== (input.type === "password") || input.readOnly ||
+      if ((type === "password") !== isSecret(input) || input.readOnly ||
           input.matches(":disabled") || !isVisible(input) || !isReachable(input) ||
           target.insecure || target.destination !== destination) {
         return false;
       }
       input.value = value;
-      input.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}));
-      input.dispatchEvent(new Event("change", {bubbles: true}));
+      announce(input);
       return true;
     };
     if (found.username && !write(found.username, "text", username)) {
@@ -317,6 +499,6 @@ globalThis.pqcWalletPage ??= (() => {
   const readTyped = (origin) =>
     isExpected(origin) ? readLogin(document.activeElement?.form ?? undefined) : {};
 
-  return {findFields, scan, scanNew, fill, readLogin, readTyped, asksLogin, isPassword};
+  return {findFields, scan, scanNew, hasCard, scanCard, fill, fillCard, readLogin, readTyped, asksLogin, isPassword};
 })();
 undefined;

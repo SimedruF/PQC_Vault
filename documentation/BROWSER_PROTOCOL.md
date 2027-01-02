@@ -53,6 +53,8 @@ la o cerere din care `id` nu poate fi citit nu conține `id`.
 | `save-login` | `token`, `origin`, `username`, `password`, `title` (poate fi gol) | `entry`; nu înlocuiește un cont existent |
 | `update-login` | `token`, `origin`, `entry`, `password` | confirmare; cere aprobare în aplicație |
 | `generate-password` | `token`, `length` (8–128), `symbols` (boolean) | `password` |
+| `find-cards` | `token`, `origin` | `cards`: `entry`, `label`, `digits` (ultimele 4), `expires` (`MM/YYYY`); `truncated` |
+| `get-card` | `token`, `origin`, `entry` | `number`, `holder`, `month`, `year`; cere **întotdeauna** aprobare în aplicație |
 | `lock` | `token` | confirmare |
 
 Erori: `bad_request`, `unsupported_version`, `locked`, `not_running`,
@@ -103,6 +105,22 @@ asociere la un moment dat.
   poate adăuga mai multe adrese la un cont.
 - `get-password` verifică din nou adresa, chiar dacă identificatorul este corect.
 
+## Carduri
+
+Adăugate la 2 ianuarie 2027. Versiunea protocolului rămâne 1: o aplicație mai veche
+răspunde cu `bad_request` la cererile noi.
+
+- Un card nu aparține unui site, deci potrivirea adresei nu protejează de phishing. De aceea
+  fiecare `get-card` așteaptă aprobarea, indiferent de setarea pentru parole. Fereastra arată
+  adresa, numele cardului, ultimele 4 cifre și browserul.
+- La aprobare sunt verificate din nou jetonul și cardul. Dacă numele sau ultimele 4 cifre s-au
+  schimbat între timp, răspunsul este `not_found`.
+- Se aplică limita de 5 întrebări pe minut și o singură întrebare deschisă.
+- `find-cards` nu conține numărul complet, titularul sau notele. Extensia îl trimite numai
+  dacă pagina cere un card, dar PQCWallet nu poate verifica asta: un browser aprobat poate
+  afla oricând numele, ultimele 4 cifre și expirarea cardurilor.
+- CVV-ul nu există în seif, deci nu poate fi trimis.
+
 ## Blocare și limite
 
 - Cu seiful blocat, numai `status` răspunde cu succes. Blocarea este descrisă în
@@ -121,7 +139,7 @@ asociere la un moment dat.
 
 Cu „Enable security logging” activ, `browser_access.log`, din directorul aplicației,
 păstrează ora, browserul, site-ul, comanda și rezultatul. Nu conține utilizatori, titluri,
-parole sau jetoane. Fișierul are permisiuni 0600 și maximum 256 KiB, plus o copie mai
+parole, carduri sau jetoane. Fișierul are permisiuni 0600 și maximum 256 KiB, plus o copie mai
 veche. **Nu este criptat**, deci arată pe ce site-uri ai cerut conturi.
 
 ## Browsere instalate ca snap

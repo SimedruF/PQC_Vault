@@ -33,11 +33,11 @@ public:
     // A decision that only the user can make, shown by the application.
     struct Approval {
         unsigned number; // Different for every question
-        BrowserProtocol::Command command; // Associate, UpdateLogin or GetPassword
+        BrowserProtocol::Command command; // Associate, UpdateLogin, GetPassword or GetCard
         std::string browser;
         std::string code;     // Associate
-        std::string origin;   // UpdateLogin, GetPassword
-        std::string username; // UpdateLogin, GetPassword
+        std::string origin;   // All the others
+        std::string subject;  // The username or, for GetCard, the card as the user knows it
     };
 
     explicit BrowserService(std::function<void(const LogRecord&)> log = {})
@@ -46,7 +46,8 @@ public:
     BrowserService(const BrowserService&) = delete;
     BrowserService& operator=(const BrowserService&) = delete;
 
-    // Ask the user before every password that a browser receives.
+    // Ask the user before every password that a browser receives. Cards always need it: a
+    // login belongs to a website, but a card works on any of them.
     void SetConfirmPasswords(bool confirm) { confirm_passwords_ = confirm; }
 
     // Returns the reply, or nothing while the user has to decide. database is null
@@ -72,7 +73,7 @@ private:
         std::uint64_t connection;
         BrowserProtocol::Request request;
         std::string browser;
-        std::string username;
+        std::string subject;
         double deadline;
         unsigned number;
     };

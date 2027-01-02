@@ -36,6 +36,9 @@ public:
      */
     void setVisible(bool show);
     
+    // Opens the payment cards, also while this window is hidden.
+    void openCards() { cards_.Open(); }
+
     /**
      * @brief Check if window is visible
      * @return true if window is visible

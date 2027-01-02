@@ -35,12 +35,14 @@ async function write(type, fields) {
   element("confirm").hidden = true;
   const reply = await run("Filling… PQC Wallet may ask you to approve.", type, fields);
   if (reply?.destination) {
-    show(`Warning: this form sends your login to another address: ${reply.destination}`);
+    show(`Warning: this form sends your ${type === "fill-card" ? "card" : "login"} to another address: ${reply.destination}`);
     element("confirm").hidden = false;
     element("confirm").onclick = () => write(type, {...fields, destination: reply.destination});
   } else if (reply?.filled === "new") {
     show("The new password was filled in the page.");
     await showLogin();
+  } else if (reply?.partial) {
+    show("The card was filled, but not every field. Check the expiry date and complete the rest.");
   } else if (reply?.filled) {
     window.close();
   } else if (type === "generate") {
@@ -106,23 +108,35 @@ async function showLogin() {
   return login;
 }
 
+// One line with the name and a smaller one below
+function createChoice(text, detail, choose) {
+  const button = document.createElement("button");
+  button.className = "account";
+  const name = document.createElement("span");
+  name.textContent = text;
+  const more = document.createElement("span");
+  more.className = "muted";
+  more.textContent = detail;
+  button.append(name, more);
+  button.addEventListener("click", choose);
+  return button;
+}
+
+function showCards({origin, cards}) {
+  element("show-cards").hidden = true;
+  show(cards.length === 0 ? "This page asks for a card, but none is saved in PQC Wallet."
+       : "Choose what to fill. PQC Wallet asks you to approve a card; you type its CVV.");
+  element("cards").replaceChildren(...cards.map(({entry, label, digits, expires}) =>
+    createChoice(label, `•••• ${digits}, expires ${expires}`,
+                 () => write("fill-card", {origin, entry}))));
+}
+
 function showAccounts({origin, logins, truncated}) {
   element("site").textContent = origin.slice("https://".length);
   show(logins.length === 0 ? "No accounts for this exact address."
        : truncated ? "Only the first accounts are shown." : "Choose an account to fill.");
-  element("accounts").replaceChildren(...logins.map((login) => {
-    const button = document.createElement("button");
-    button.className = "account";
-    const name = document.createElement("span");
-    name.textContent = login.username;
-    const title = document.createElement("span");
-    title.className = "muted";
-    title.textContent = login.title;
-    button.append(name, title);
-    button.addEventListener("click", () => write(
-      "fill", {origin, entry: login.entry, username: login.username}));
-    return button;
-  }));
+  element("accounts").replaceChildren(...logins.map(({entry, username, title}) =>
+    createChoice(username, title, () => write("fill", {origin, entry, username}))));
 
   element("more").hidden = false;
   element("generate").addEventListener("click", async () => {
@@ -160,5 +174,18 @@ if (found) {
   showAccounts(found);
   if (!login || login.state === "saved") {
     element("accounts").firstElementChild?.focus();
+  }
+  // Without a payment form this is not an error; the button tells the reason.
+  const payment = await chrome.runtime.sendMessage({type: "cards", tabId: tab.id});
+  if (payment.cards) {
+    showCards(payment);
+  } else {
+    element("show-cards").hidden = false;
+    element("show-cards").onclick = async () => {
+      const reply = await run("Looking for a payment form…", "cards");
+      if (reply) {
+        showCards(reply);
+      }
+    };
   }
 }

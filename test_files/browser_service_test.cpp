@@ -89,6 +89,8 @@ void TestParser() {
         Message("update-login", token + "," + origin + "," + entry + "," +
                                     Field("password", "p")),
         Message("generate-password", token + R"(,"length":20,"symbols":true)"),
+        Message("find-cards", token + "," + origin),
+        Message("get-card", token + "," + origin + "," + entry),
         Message("lock", token),
     };
     for (const auto& text : valid) {
@@ -111,6 +113,10 @@ void TestParser() {
         {"unknown number", Message("status", "\"extra\":1")},
         {"field of another command", Message("status", token)},
         {"missing field", Message("find-logins", token)},
+        {"card without an address", Message("get-card", token + "," + entry)},
+        {"list of cards without an address", Message("find-cards", token)},
+        {"card with an invalid identifier",
+         Message("get-card", token + "," + origin + "," + Field("entry", "card_1"))},
         {"duplicate field", Message("find-logins", token + "," + origin + "," + origin)},
         {"duplicate with another type", Message("lock", token + ",\"token\":1")},
         {"duplicate type", Message("status", Field("type", "lock"))},
@@ -180,6 +186,10 @@ void TestReplies() {
     Check(reply.size() <= BrowserProtocol::MAX_MESSAGE_BYTES &&
               Contains(reply, "\"truncated\":true") && Contains(reply, ID),
           "a long list stays within the message limit");
+    const std::vector<BrowserProtocol::Card> cards(50, {ID, std::string(4000, '"'), "4242", "08/2031"});
+    reply = BrowserProtocol::CardsReply(ID, cards);
+    Check(reply.size() <= BrowserProtocol::MAX_MESSAGE_BYTES &&
+              Contains(reply, "\"truncated\":true"), "a long list of cards stays within the limit");
     Check(Contains(BrowserProtocol::OkReply(ID, {{"password", "\xff"}}), "\"internal\""),
           "text that is not UTF-8 becomes an error");
     Check(Contains(BrowserProtocol::OkReply(ID, {{"password", "a\"\\\n"}}), R"(a\"\\\n)"),
@@ -206,6 +216,15 @@ void TestService(const std::filesystem::path& directory) {
     verifierOnly.origins = {"https://old.example.com"};
     Check(database.initialize() && database.addEntry(entry) && database.addEntry(other) &&
               database.addEntry(verifierOnly), "synthetic vault created");
+    EncryptedDatabase::Card card;
+    card.label = "Personal";
+    card.holder = "SYNTHETIC HOLDER";
+    card.number = "4242424242424242"; // Published test number
+    card.exp_month = "08";
+    card.exp_year = "2031";
+    card.notes = "synthetic-card-note";
+    card.created_at = "100";
+    Check(database.addCard(card), "synthetic card saved");
 
     std::vector<BrowserService::LogRecord> records;
     BrowserService service([&records](const auto& record) { records.push_back(record); });
@@ -238,6 +257,8 @@ void TestService(const std::filesystem::path& directory) {
             Message("update-login", site + "," + Field("entry", entry.id) + "," +
                                         Field("password", "p")),
             Message("generate-password", token + R"(,"length":20,"symbols":true)"),
+            Message("find-cards", site),
+            Message("get-card", site + "," + Field("entry", card.id)),
             Message("lock", token)};
     };
     for (const auto& command : commands(wrong)) {
@@ -366,7 +387,7 @@ void TestService(const std::filesystem::path& directory) {
         database.getEntry(entry.id, stored);
         return stored;
     };
-    Check(!ask(update) && service.PendingApproval()->username == "ana" &&
+    Check(!ask(update) && service.PendingApproval()->subject == "ana" &&
               service.PendingApproval()->origin == ORIGIN &&
               current().password == "synthetic-password-1",
           "replacing a password asks the user first");
@@ -395,7 +416,7 @@ void TestService(const std::filesystem::path& directory) {
     const std::string confirmed =
         Message("get-password", otherSite + "," + Field("entry", other.id));
     Check(!ask(confirmed) && service.PendingApproval()->command == Command::GetPassword &&
-              service.PendingApproval()->username == "other-user" &&
+              service.PendingApproval()->subject == "other-user" &&
               service.PendingApproval()->origin == "https://other.example.com" &&
               service.PendingApproval()->browser == "Test browser",
           "a password waits for the user");
@@ -423,6 +444,52 @@ void TestService(const std::filesystem::path& directory) {
                                       "," + Field("entry", verifierOnly.id))), "no_password") &&
               IsOk(ask(Message("find-logins", otherSite))) && !service.PendingApproval(),
           "no question when there is nothing to send");
+
+    // Cards: always approved by the user, whatever the setting for passwords
+    service.SetConfirmPasswords(false);
+    reply = ask(Message("find-cards", site)).value();
+    Check(IsOk(reply) && Contains(reply, card.id) && Value(reply, "label") == "Personal" &&
+              Value(reply, "digits") == "4242" && Value(reply, "expires") == "08/2031" &&
+              !Contains(reply, "42424") && !Contains(reply, "HOLDER") && !Contains(reply, "note"),
+          "the list of cards has only the name, last digits and expiry date");
+    const std::string getCard = Message("get-card", site + "," + Field("entry", card.id));
+    Check(!ask(getCard) && service.PendingApproval()->command == Command::GetCard &&
+              service.PendingApproval()->subject == "Personal, **** 4242" &&
+              service.PendingApproval()->origin == ORIGIN &&
+              service.PendingApproval()->browser == "Test browser",
+          "a card waits for the user, with the address");
+    Check(IsError(ask(getCard), "rate_limited"), "one question at a time for cards too");
+    decided = service.Decide(false, &database, now - 61.0);
+    Check(IsError(decided->text, "denied") && !Contains(decided->text, "4242"),
+          "a denied card is not sent");
+    ask(getCard);
+    decided = service.Decide(true, &database, now);
+    Check(IsOk(decided->text) && Value(decided->text, "number") == card.number &&
+              Value(decided->text, "holder") == card.holder &&
+              Value(decided->text, "month") == "08" && Value(decided->text, "year") == "2031" &&
+              !Contains(decided->text, "note"), "an approved card is sent without its notes");
+    ask(getCard);
+    decided = service.Expire(&database, now + 60.0);
+    Check(IsError(decided->text, "timeout"), "an unanswered card is not sent");
+    ask(getCard);
+    decided = service.Expire(nullptr, now);
+    Check(IsError(decided->text, "locked"), "locking withdraws the question about a card");
+    ask(getCard);
+    EncryptedDatabase::Card replaced = card;
+    replaced.number = "5555555555554444";
+    database.updateCard(replaced);
+    decided = service.Decide(true, &database, now);
+    Check(IsError(decided->text, "not_found") && !Contains(decided->text, "5555"),
+          "another card than the one shown is not sent");
+    database.updateCard(card);
+    Check(IsError(ask(Message("get-card", site + "," + Field("entry", entry.id))), "not_found") &&
+              IsError(ask(Message("get-password", site + "," + Field("entry", card.id))),
+                      "not_found") &&
+              IsError(ask(Message("get-card", token + "," +
+                                      Field("origin", "http://login.example.com") + "," +
+                                      Field("entry", card.id))), "bad_request") &&
+              !service.PendingApproval(), "no question for a wrong card or address");
+    service.SetConfirmPasswords(true);
 
     // Revocation
     std::set<std::string> approvedBefore;
@@ -569,10 +636,11 @@ void TestService(const std::filesystem::path& directory) {
           "the log names the browser, website, command and result");
     bool secretFound = false;
     for (const auto& word : {std::string("ana"), std::string("maria"), std::string("other-user"),
-                             std::string("synthetic-"), secret, entry.id}) {
+                             std::string("synthetic-"), std::string("4242"),
+                             std::string("Personal"), secret, entry.id, card.id}) {
         secretFound = secretFound || Contains(text, word);
     }
-    Check(!secretFound, "the log has no usernames, passwords, tokens or identifiers");
+    Check(!secretFound, "the log has no usernames, passwords, cards, tokens or identifiers");
 #ifndef _WIN32
     Check((std::filesystem::status(logFile).permissions() & std::filesystem::perms(0777)) ==
               std::filesystem::perms(0600), "the log is private");

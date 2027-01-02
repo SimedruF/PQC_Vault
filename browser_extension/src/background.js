@@ -49,11 +49,38 @@ async function findTarget(tabId, origin, name = "scan") {
                 frames.find(({result}) => result?.kind);
   if (!found) {
     const reasons = frames.map(({result}) => result?.reason).filter(Boolean);
-    throw new WalletError(reasons.find((reason) => reason !== "no_fields" &&
-                                                   reason !== "page_changed") ??
+    const usual = ["no_fields", "no_card_fields", "page_changed"];
+    throw new WalletError(reasons.find((reason) => !usual.includes(reason)) ??
                           reasons[0] ?? "page_unavailable");
   }
   return found;
+}
+
+// The cards are requested only for a page that asks for one.
+async function cards({tabId}) {
+  const origin = await tabOrigin(tabId);
+  await findTarget(tabId, origin, "hasCard");
+  const {cards, truncated} = await authorized("find-cards", {origin});
+  return {origin, cards, truncated};
+}
+
+// PQC Wallet always asks the user before it sends a card.
+async function fillCard({tabId, origin, entry, destination}) {
+  if (await tabOrigin(tabId) !== origin) {
+    throw new WalletError("page_changed");
+  }
+  const found = await findTarget(tabId, origin, "scanCard");
+  const {destination: actual} = found.result;
+  if (actual && actual !== destination) {
+    return {destination: actual};
+  }
+  const {number, holder, month, year} = await authorized("get-card", {origin, entry});
+  const result = await write(tabId, origin, found, {card: {number, holder, month, year}},
+                             "fillCard");
+  if (result === "partial") {
+    await mark(tabId, "!");
+  }
+  return {filled: "card", partial: result === "partial"};
 }
 
 async function fill({tabId, origin, entry, username, destination}) {
@@ -75,7 +102,8 @@ async function fill({tabId, origin, entry, username, destination}) {
   return {filled: kind};
 }
 
-async function write(tabId, origin, {frameId, documentId, result: {kind, destination}}, login) {
+async function write(tabId, origin, {frameId, documentId, result: {kind, destination}}, data,
+                     name = "fill") {
   // PQC Wallet may have waited for the user. A document identifier no longer matches after
   // a navigation; where it is missing, fill() itself checks the address.
   if (await tabOrigin(tabId) !== origin) {
@@ -83,13 +111,14 @@ async function write(tabId, origin, {frameId, documentId, result: {kind, destina
   }
   const [filled] = await inject({
     target: documentId ? {tabId, documentIds: [documentId]} : {tabId, frameIds: [frameId]},
-    args: [{origin, kind, destination: destination ?? null, ...login}],
-    func: (request) => globalThis.pqcWalletPage?.fill(
+    args: [name, {origin, kind, destination: destination ?? null, ...data}],
+    func: (method, request) => globalThis.pqcWalletPage?.[method](
       {...request, destination: request.destination ?? undefined}),
   });
-  if (filled?.result !== "ok") {
+  if (filled?.result !== "ok" && filled?.result !== "partial") {
     throw new WalletError(filled?.result ?? "page_changed");
   }
+  return filled.result;
 }
 
 // Fills a new password from PQC Wallet and keeps it, so that it can be saved.
@@ -215,6 +244,8 @@ async function handle(message, sender) {
     case "accounts":
       await mark(tabId, "");
       return accounts(message);
+    case "cards":
+      return cards(message);
     case "login":
       return {login: await typed.describe(tabId)};
     case "read-typed":
@@ -223,10 +254,11 @@ async function handle(message, sender) {
       await typed.dismiss(tabId, message.never);
       return {};
     case "fill":
+    case "fill-card":
     case "generate":
     case "save":
       try {
-        return await ({fill, generate, save}[message.type](message));
+        return await ({fill, "fill-card": fillCard, generate, save}[message.type](message));
       } catch (error) {
         await mark(tabId, "!");
         throw error;

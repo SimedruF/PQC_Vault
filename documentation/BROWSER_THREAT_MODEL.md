@@ -8,14 +8,18 @@ Redactat la 1 ianuarie 2027. Serverul local, bridge-ul și extensia sunt impleme
 1. Parola master și fișierele seifului: nu ajung niciodată în browser.
 2. Parolele site-urilor: ajung numai pe site-ul potrivit, la cererea utilizatorului.
 3. Lista conturilor: browserul află numai conturile paginii curente.
+4. Cardurile: numărul complet pleacă numai după aprobare în PQCWallet, de fiecare dată.
 
 ## Amenințări
 
 | Amenințare | Măsură | Risc rămas |
 |---|---|---|
 | Site fals sau adresă asemănătoare | HTTPS; potrivire exactă de schemă, gazdă și port, verificată în PQCWallet | Utilizatorul poate accepta manual o adresă greșită |
-| Script ostil în pagina reală | Completare numai la acțiunea utilizatorului, un singur cont | Scriptul poate citi parola după completare |
-| Iframe de pe alt site | Fără completare în iframe-uri cu altă origine | Unele login-uri legitime din iframe nu vor merge |
+| Magazin fals care cere un card | Aprobare obligatorie în PQCWallet, cu adresa afișată | Cardul merge pe orice site: dacă utilizatorul aprobă o adresă falsă, cardul este pierdut |
+| Câmpuri de card ascunse lângă cele vizibile | Sunt completate numai câmpurile vizibile și accesibile | Detectarea vizibilității nu este perfectă |
+| CVV tratat ca parolă | Câmpurile CVV și numărul cardului nu sunt salvate și nu primesc parole | Un câmp fără niciun indiciu în nume sau etichetă nu este recunoscut |
+| Script ostil în pagina reală | Completare numai la acțiunea utilizatorului, un singur cont | Scriptul poate citi parola sau cardul după completare |
+| Iframe de pe alt site | Fără completare în iframe-uri cu altă origine | Unele login-uri legitime și multe formulare de plată din iframe nu vor merge |
 | Clickjacking, câmpuri ascunse | Alegerea contului în popup-ul extensiei; câmpurile invizibile sunt ignorate | Detectarea vizibilității nu este perfectă |
 | Redirecționare în timpul completării | Adresa este reverificată înainte de completare | Interval foarte scurt între verificare și completare |
 | Altă extensie | Manifestul acceptă numai identificatorul extensiei PQCWallet; browserul este aprobat în aplicație | Identificatorul poate fi copiat de o extensie neîmpachetată; o extensie cu acces la pagină poate citi câmpurile completate |
@@ -25,7 +29,7 @@ Redactat la 1 ianuarie 2027. Serverul local, bridge-ul și extensia sunt impleme
 | Pagină care trimite mesaje extensiei | Adresa vine de la browser, nu din pagină; fără mesaje externe | Defecte în extensie sau în browser |
 | Alt utilizator al calculatorului | Director 0700, socket 0600, `SO_PEERCRED` | Administratorul are oricum acces |
 | Browser snap care modifică directorul socketului | Fără legături simbolice; socketul snap există numai după instalare | Un browser compromis poate imita aplicația față de propria extensie |
-| Jeton furat din profilul browserului | Revocare în Settings; opțional, confirmarea fiecărei parole | Fără confirmare, jetonul dă acces cât timp seiful este deblocat |
+| Jeton furat din profilul browserului | Revocare în Settings; opțional, confirmarea fiecărei parole | Fără confirmare, jetonul dă acces la parole cât timp seiful este deblocat. Pentru carduri dă numai numele, ultimele 4 cifre și expirarea |
 | Program ostil al aceluiași utilizator | Aprobare, jeton, limitarea cererilor, blocare automată | **Neacoperit:** poate citi jetonul din profilul browserului sau memoria aplicației și poate opri confirmarea din `config/settings.conf` |
 | Calculator nesupravegheat | [Blocare automată](SESSION_LOCK.md) și ștergerea secretelor | Intervalul până la blocare (implicit 10 minute) |
 | Mesaje malformate sau prea mari | Parser strict, limite, timp maxim, fuzzing | Defecte necunoscute |
@@ -60,4 +64,4 @@ lui, în seiful criptat, ceea ce este suficient pentru o valoare aleatorie, nu �
 
 Extensia reduce riscul de phishing și de reutilizare a parolelor, dar mărește
 suprafața de atac. Până la un audit independent, numai pentru conturi cu
-importanță mică.
+importanță mică și un card virtual cu limită mică.

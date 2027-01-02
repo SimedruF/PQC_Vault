@@ -31,6 +31,8 @@ enum class Command {
     SaveLogin,
     UpdateLogin,
     GeneratePassword,
+    FindCards,
+    GetCard,
     Lock
 };
 const char* CommandName(Command command);
@@ -60,7 +62,7 @@ struct Request {
     std::string browser;
     std::string code;
     std::string origin;
-    std::string entry;
+    std::string entry; // Of a login or, for get-card, of a card
     std::string username;
     std::string password;
     std::string title;
@@ -89,6 +91,14 @@ struct Login {
     std::string title;
 };
 
+// Never the full number: that needs get-card and the approval of the user.
+struct Card {
+    std::string entry;
+    std::string label;
+    std::string digits;  // The last four
+    std::string expires; // MM/YYYY
+};
+
 std::string ErrorReply(const std::string& id, Error error);
 // Values must be valid UTF-8 or the reply becomes an internal error.
 std::string OkReply(const std::string& id,
@@ -97,5 +107,6 @@ std::string StatusReply(const std::string& id, bool locked);
 // Leaves out the accounts that do not fit and reports that in "truncated".
 std::string LoginsReply(const std::string& id, const std::vector<Login>& logins,
                         std::size_t max_logins);
+std::string CardsReply(const std::string& id, const std::vector<Card>& cards);
 
 } // namespace BrowserProtocol

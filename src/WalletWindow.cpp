@@ -402,6 +402,13 @@ void WalletWindow::DrawSidebar() {
         }
     }
 
+    if (ImGui::Selectable("Cards", false, ImGuiSelectableFlags_None,
+                          ImVec2(0.0f, metrics.buttonHeight))) {
+        if (databaseManagerWindow) {
+            databaseManagerWindow->openCards();
+        }
+    }
+
     if (ImGui::Selectable("Settings", false, ImGuiSelectableFlags_None,
                           ImVec2(0.0f, metrics.buttonHeight))) {
         OpenSettings();

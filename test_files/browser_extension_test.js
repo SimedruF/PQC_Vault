@@ -19,7 +19,7 @@ function check(condition, name, detail) {
   failures += condition ? 0 : 1;
 }
 
-const {BOTH, CASES, NONE, VALUES, same, startServers} = require("./browser_extension_pages.js");
+const {BOTH, CARD, CARD_CASES, CASES, EMPTY, NONE, VALUES, same, startServers} = require("./browser_extension_pages.js");
 
 class Browser {
   constructor(binary, directory, home, ports) {
@@ -132,6 +132,52 @@ async function type(browser, page, values) {
     await page.run(`document.getElementById("${id}").select()`);
     await browser.send("Input.insertText", {text}, page.sessionId);
   }
+}
+
+async function testCards(browser, requests) {
+  const count = (type) => requests().split("\n").filter((line) => line.startsWith(type)).length;
+  for (const [index, [name, , expected, message, wanted]] of CARD_CASES.entries()) {
+    const [lists, sent] = [count("find-cards"), count("get-card")];
+    const page = await browser.open(`https://pay.test/${index}`);
+    await sleep(name.includes("script") ? 200 : 0);
+    const popup = await browser.popup(page);
+    await browser.until(() => popup.run(`!!document.querySelector("#cards button") ||
+      !document.getElementById("show-cards").hidden`));
+    const offered = await popup.run(`!!document.querySelector("#cards button")`);
+    const status = await choose(browser, popup, offered ? "#cards button" : "#show-cards");
+    const values = await page.run(VALUES);
+    check(same(values, expected) && (message ? status?.includes(message) : !status), name,
+          {values, status});
+    const needed = wanted ?? (message ? 0 : 1);
+    check(count("get-card") - sent === needed && (offered || count("find-cards") === lists),
+          needed ? "  the card was requested once" : "  the card was not requested");
+    if (status?.includes("https://evil.test")) {
+      await choose(browser, popup, "#confirm");
+      check(same(await page.run(VALUES), CARD), "  filled after the user confirmed");
+    }
+    if (name.includes("form of another website")) {
+      const frame = await browser.attach((await browser.targets("evil.test/card"))[0].targetId);
+      check(same(await frame.run(VALUES), EMPTY), "  the other website received nothing");
+    }
+    if (await popup.isOpen()) await browser.close(popup);
+    await browser.close(page);
+  }
+
+  const page = await browser.open("https://pay.test/0");
+  const popup = await browser.popup(page);
+  await browser.until(() => popup.run(`!!document.querySelector("#cards button")`));
+  check((await popup.run(`document.getElementById("cards").textContent`)) ===
+        "<i>Test</i>•••• 4242, expires 08/2031", "a card is offered by name and last digits");
+  const sent = count("get-card");
+  const forced = await popup.run(`chrome.tabs.query({active:true,currentWindow:true}).then(
+    ([t])=>chrome.runtime.sendMessage({type:"fill-card",tabId:t.id,origin:"https://shop.test",
+    entry:"${"ef".repeat(16)}"}))`);
+  check(forced.error === "page_changed" && count("get-card") === sent,
+        "  and not for another address", forced);
+  await choose(browser, popup, "#cards button");
+  check(await page.run("document.activeElement.id") === "c",
+        "the user continues with the security code");
+  await browser.close(page);
 }
 
 async function testSaving(browser, options, directory, requests) {
@@ -316,6 +362,12 @@ async function testSaving(browser, options, directory, requests) {
         "an existing account is never replaced by saving a new one", await popup.status());
   await end(page, popup);
 
+  ({page, popup} = await signIn("/pay", {u: "ion", n: "4242424242424242", c: "123"}, false));
+  check(!popup && await pending() <= 1 && !JSON.stringify(await options.run(
+    `chrome.storage.session.get()`)).match(/123|4242/),
+    "a card number or security code is never offered as a password");
+  await end(page, popup);
+
   // Scripts of the page
   page = await browser.open(`${SITE}/login`);
   await sleep(300);
@@ -361,7 +413,7 @@ async function choose(browser, popup, selector = ".account") {
     } catch {
       status = undefined;
     }
-    return !status?.startsWith("Filling");
+    return !/^(Filling|Looking)/.test(status ?? "");
   });
   return status;
 }
@@ -434,6 +486,8 @@ async function test(binary) {
       if (await popup.isOpen()) await browser.close(popup);
       await browser.close(page);
     }
+
+    await testCards(browser, requests);
 
     // Addresses
     for (const address of ["https://evil.test/", "https://login.test.evil.test/",

@@ -32,5 +32,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     require(OkReply(request.id, {{"password", text}}).size() <= MAX_MESSAGE_BYTES);
     require(LoginsReply(request.id, {{"entry", text, text}, {"entry", "user", "title"}}, 50)
                 .size() <= MAX_MESSAGE_BYTES);
+    require(CardsReply(request.id, {{"entry", text, "4242", text}, {"entry", "card", "4242", ""}})
+                .size() <= MAX_MESSAGE_BYTES);
     return 0;
 }

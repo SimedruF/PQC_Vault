@@ -127,7 +127,8 @@ void BrowserIntegration::DrawApproval(EncryptedDatabase* database) {
     const Settings& settings = Settings::Instance();
     if (approval->command == BrowserProtocol::Command::Associate) {
         settings.DialogHeader(Settings::UiIcon::Lock, "Connect a browser?",
-                              "It will be able to request passwords until you revoke it in Settings.");
+                              "It will be able to request passwords and see the names and last digits of your "
+                              "cards until you revoke it in Settings.");
         ImGui::TextWrapped("Name given by the browser: %s", approval->browser.c_str());
         ImGui::Spacing();
         ImGui::Text("Code: %s %s", approval->code.substr(0, 3).c_str(),
@@ -139,12 +140,17 @@ void BrowserIntegration::DrawApproval(EncryptedDatabase* database) {
         if (approval->command == BrowserProtocol::Command::GetPassword) {
             settings.DialogHeader(Settings::UiIcon::Lock, "Send a password?",
                                   "Approve only if you are signing in now.");
+        } else if (approval->command == BrowserProtocol::Command::GetCard) {
+            settings.DialogHeader(Settings::UiIcon::Warning, "Send a payment card?",
+                                  "Approve only if you are paying on this website now. "
+                                  "Check its address.");
         } else {
             settings.DialogHeader(Settings::UiIcon::Warning, "Replace a saved password?",
                                   "The current password will be lost.");
         }
         ImGui::TextWrapped("Website: %s", approval->origin.c_str());
-        ImGui::TextWrapped("Username: %s", approval->username.c_str());
+        ImGui::TextWrapped(approval->command == BrowserProtocol::Command::GetCard
+                               ? "Card: %s" : "Username: %s", approval->subject.c_str());
         ImGui::TextWrapped("Requested by: %s", approval->browser.c_str());
     }
     ImGui::Spacing();

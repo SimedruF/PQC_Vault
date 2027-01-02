@@ -59,9 +59,10 @@ După migrare, versiunile mai vechi ale aplicației nu mai pot deschide baza.
 
 ## Interfață
 
-`Database Manager → Cards`. Lista arată numai ultimele patru cifre. Numărul complet apare la
+`Cards`, în meniul din stânga. Lista arată numai ultimele patru cifre. Numărul complet apare la
 cerere, iar `Copy Number` îl șterge din clipboard după 30 de secunde, dacă nu a fost copiat
-altceva între timp. Extensia de browser nu are încă acces la carduri.
+altceva între timp. Extensia de browser vede numele, ultimele 4 cifre și
+expirarea; numărul complet cere aprobare ([BROWSER_PROTOCOL.md](BROWSER_PROTOCOL.md)).
 
 ## Teste
 

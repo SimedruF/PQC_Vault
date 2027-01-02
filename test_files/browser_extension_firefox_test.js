@@ -11,7 +11,7 @@ const http = require("http");
 const net = require("net");
 const os = require("os");
 const path = require("path");
-const {BOTH, CASES, NONE, VALUES, same, startServers} = require("./browser_extension_pages.js");
+const {BOTH, CARD, CARD_CASES, CASES, EMPTY, NONE, VALUES, same, startServers} = require("./browser_extension_pages.js");
 
 const ROOT = path.join(__dirname, "..");
 const sleep = (time) => new Promise((resolve) => setTimeout(resolve, time));
@@ -46,6 +46,11 @@ export async function authorized(type, {origin, username, password, entry, lengt
       vault.push({origin, username, password, entry: String(vault.length), title: "Saved"});
       return {};
     case "update-login": chosen.password = password; return {};
+    case "find-cards":
+      return {cards: [{entry: "c", label: "Test", digits: "4242", expires: "08/2031"}]};
+    case "get-card":
+      await chrome.storage.session.set({asked: true});
+      return {number: "4242424242424242", holder: "ANA TEST", month: "08", year: "2031"};
     case "generate-password": return {password: "Gen-" + "7".repeat(length - 4)};
   }
   throw new WalletError("internal");
@@ -224,6 +229,32 @@ async function testPages(firefox) {
   }
 }
 
+async function testCards(firefox) {
+  const origin = "https://pay.test";
+  for (const [index, [name, , expected, message, count]] of CARD_CASES.entries()) {
+    await firefox.open(`${origin}/${index}`);
+    await sleep(name.includes("script") ? 200 : 0);
+    let reply = await firefox.ask("fill-card", {origin, entry: "c"});
+    const status = reply.error ?? reply.destination ?? (reply.partial ? "not every field" : undefined);
+    const values = await firefox.run(VALUES);
+    check(same(values, expected) && (message ? status?.includes(message) : !status), name,
+          {values, status});
+    const {session} = await firefox.ask("stored");
+    check(session.includes("asked") === ((count ?? (message ? 0 : 1)) === 1),
+          "  the card was requested only if it was needed");
+    if (reply.destination) {
+      reply = await firefox.ask("fill-card", {origin, entry: "c", destination: reply.destination});
+      check(same(await firefox.run(VALUES), CARD), "  filled after the user confirmed", reply);
+      await firefox.ask("stored");
+    }
+    if (name.includes("form of another website")) {
+      await firefox.post("/frame", {id: 0});
+      check(same(await firefox.run(VALUES), EMPTY), "  the other website received nothing");
+      await firefox.post("/frame", {id: null});
+    }
+  }
+}
+
 async function testSaving(firefox) {
   const origin = "https://shop.test";
   const open = async (address) => {
@@ -295,6 +326,7 @@ async function testSaving(firefox) {
     await firefox.post("/url", {url: "https://control.test/"});
     await sleep(500);
     await testPages(firefox);
+    await testCards(firefox);
     await testSaving(firefox);
   } catch (error) {
     check(false, error.stack);

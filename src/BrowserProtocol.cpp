@@ -40,6 +40,8 @@ constexpr CommandInfo COMMANDS[] = {
     {Command::SaveLogin, "save-login", TOKEN | ORIGIN | USERNAME | PASSWORD | TITLE},
     {Command::UpdateLogin, "update-login", TOKEN | ORIGIN | ENTRY | PASSWORD},
     {Command::GeneratePassword, "generate-password", TOKEN | LENGTH | SYMBOLS},
+    {Command::FindCards, "find-cards", TOKEN | ORIGIN},
+    {Command::GetCard, "get-card", TOKEN | ORIGIN | ENTRY},
     {Command::Lock, "lock", TOKEN},
 };
 
@@ -136,6 +138,31 @@ std::string Serialize(Json& reply, const std::string& id) {
     return text.empty() || text.size() > BrowserProtocol::MAX_MESSAGE_BYTES
                ? BrowserProtocol::ErrorReply(id, Error::Internal)
                : text;
+}
+
+// A reply with a list. Leaves out the items that do not fit and reports that.
+std::string ListReply(const std::string& id, const char* name, std::vector<Json> items,
+                      std::size_t max_items) {
+    Json list = Json::array();
+    std::size_t size = 256; // The rest of the reply
+    bool truncated = false;
+    for (auto& item : items) {
+        try {
+            size += item.dump().size() + 1;
+        } catch (const Json::exception&) {
+            truncated = true;
+            continue;
+        }
+        if (list.size() == max_items || size > BrowserProtocol::MAX_MESSAGE_BYTES) {
+            truncated = true;
+            break;
+        }
+        list.push_back(std::move(item));
+    }
+    Json reply = Reply(id, true);
+    reply[name] = std::move(list);
+    reply["truncated"] = truncated;
+    return Serialize(reply, id);
 }
 
 } // namespace
@@ -261,26 +288,19 @@ std::string BrowserProtocol::StatusReply(const std::string& id, bool locked) {
 std::string BrowserProtocol::LoginsReply(const std::string& id,
                                          const std::vector<Login>& logins,
                                          std::size_t max_logins) {
-    Json list = Json::array();
-    std::size_t size = 256; // The rest of the reply
-    bool truncated = false;
+    std::vector<Json> items;
     for (const auto& login : logins) {
-        Json item = {{"entry", login.entry}, {"username", login.username},
-                     {"title", login.title}};
-        try {
-            size += item.dump().size() + 1;
-        } catch (const Json::exception&) {
-            truncated = true;
-            continue;
-        }
-        if (list.size() == max_logins || size > MAX_MESSAGE_BYTES) {
-            truncated = true;
-            break;
-        }
-        list.push_back(std::move(item));
+        items.push_back({{"entry", login.entry}, {"username", login.username},
+                         {"title", login.title}});
     }
-    Json reply = Reply(id, true);
-    reply["logins"] = std::move(list);
-    reply["truncated"] = truncated;
-    return Serialize(reply, id);
+    return ListReply(id, "logins", std::move(items), max_logins);
+}
+
+std::string BrowserProtocol::CardsReply(const std::string& id, const std::vector<Card>& cards) {
+    std::vector<Json> items;
+    for (const auto& card : cards) {
+        items.push_back({{"entry", card.entry}, {"label", card.label},
+                         {"digits", card.digits}, {"expires", card.expires}});
+    }
+    return ListReply(id, "cards", std::move(items), cards.size());
 }

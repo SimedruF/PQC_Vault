@@ -6,6 +6,7 @@ const path = require("path");
 
 const TOKEN = "ab".repeat(32);
 const ENTRY = "cd".repeat(16);
+const CARD = "ef".repeat(16); // A published test number, not a real card
 const VAULT = path.join(__dirname, "vault.json");
 const vault = fs.existsSync(VAULT) ? JSON.parse(fs.readFileSync(VAULT, "utf8"))
   : ["https://login.test", "https://slow.test"].map((origin) => (
@@ -45,6 +46,12 @@ function answer({type, token, origin, entry, browser, code, username, password, 
       chosen.password = password;
       store();
       return {};
+    case "find-cards":
+      return {truncated: false, cards: [{entry: CARD, label: "<i>Test</i>", digits: "4242",
+                                         expires: "08/2031"}]};
+    case "get-card":
+      return entry === CARD ? {number: "4242424242424242", holder: "ANA TEST", month: "08",
+                               year: "2031"} : "not_found";
     case "generate-password":
       return {password: (symbols ? "G-7!" : "Gen7") +
         require("crypto").randomBytes(64).toString("hex").slice(0, length - 4)};

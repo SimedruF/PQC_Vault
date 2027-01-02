@@ -5,7 +5,7 @@ const HOST = "ro.pqcwallet.bridge";
 // Longer than the limits of PQC Wallet and of the bridge, which normally answer first.
 const REPLY_TIMEOUT = 20000;
 const QUESTION_TIMEOUT = 100000;
-const QUESTIONS = ["associate", "get-password", "update-login"]; // The user may be asked
+const QUESTIONS = ["associate", "get-password", "get-card", "update-login"]; // The user may be asked
 
 export class WalletError extends Error {
   constructor(code) {

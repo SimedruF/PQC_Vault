@@ -73,6 +73,7 @@ DatabaseManagerWindow::~DatabaseManagerWindow() {
 
 void DatabaseManagerWindow::render() {
     expireCopiedPassword();
+    cards_.Draw(*database_, [this](const std::string& secret) { return copySecret(secret); });
     if (!show_window_) {
         return;
     }
@@ -175,7 +176,6 @@ void DatabaseManagerWindow::render() {
         renderDeleteConfirmation();
         renderBackupPopups();
         renderStatisticsPopup();
-        cards_.Draw(*database_, [this](const std::string& secret) { return copySecret(secret); });
         if (csv_import_.Draw(*database_)) {
             updateFilteredEntries();
         }
@@ -222,11 +222,6 @@ void DatabaseManagerWindow::renderToolbar() {
         // Opens the new-entry form with the generated password already filled in.
         clearInputFields();
         show_add_entry_popup_ = generatePassword();
-    }
-
-    SameLineIfFits("Cards");
-    if (ImGui::Button("Cards")) {
-        cards_.Open();
     }
 }
 
