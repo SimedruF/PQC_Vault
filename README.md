@@ -4,6 +4,9 @@ PQCWallet is an experimental C++17 desktop application for managing passwords,
 encrypted databases, and encrypted file archives. The interface is built with
 Dear ImGui, GLFW, and OpenGL. Cryptographic operations use OpenSSL and liboqs.
 
+**Download:** programs for Linux and Windows x64, the browser extension and the test programs
+are on the [releases page](https://github.com/SimedruF/PQC_Vault/releases).
+
 > [!WARNING]
 > This project has not received an independent security audit. Treat it as
 > experimental software and do not use it as the only copy of critical data.
@@ -17,9 +20,9 @@ Dear ImGui, GLFW, and OpenGL. Cryptographic operations use OpenSSL and liboqs.
 - Archive format version 4 uses scrypt and AES-256-GCM with authenticated,
   versioned metadata. Files can be compressed with Zstandard before encryption, which
   lets the archive size hint at their contents; every archive has its own setting.
-- Encrypted database format version 5 and backup format version 3 use scrypt and
-  AES-256-GCM. Older archives and databases are migrated after successful
-  authentication; version 1 backups remain restorable. Older application versions
+- Encrypted database format version 6 and backup format version 4 use scrypt and
+  AES-256-GCM. Version 6 adds payment cards; their security code (CVV) is never stored. Older archives and databases are migrated after successful
+  authentication; older backups remain restorable. Older application versions
   cannot read the new formats.
 - Sensitive writes use atomic replacement and transactional file batches where
   applicable. Path and container validation are covered by dedicated tests.
@@ -35,8 +38,12 @@ used for archives and databases.
 - multi-user login and first-time setup;
 - password manager with encrypted persistence;
 - encrypted database backup and restore;
-- browser extension that fills and saves logins in Chrome, Chromium and Brave (Linux, off by default,
+- payment cards in the encrypted database, without their security code;
+- browser extension that fills and saves logins, and fills cards, in Chrome, Chromium and Brave,
+  and temporarily in Firefox (Linux only, off by default,
   [browser_extension/README.md](browser_extension/README.md));
+- cards also in the payment frames of Stripe and PayU; every card needs an approval in the
+  application, which shows the address of the shop and of the payment processor;
 - `pqcwallet-bridge`, the native messaging program for that extension
   ([browser_bridge/README.md](browser_bridge/README.md));
 - automatic lock after inactivity, with the screen, and before a suspend;
@@ -58,6 +65,12 @@ All names, addresses and files below are synthetic.
 | ![Password vault with a selected login](documentation/images/password-vault.png) | ![New login with a generated password](documentation/images/password-generator.png) |
 | **Approving a browser** | **Filling a login** |
 | ![Request to connect a browser, with a code to compare](documentation/images/browser-approval.png) | ![Extension listing the account saved for the current site](documentation/images/browser-fill.png) |
+| **Payment cards** | **Approving a card** |
+| ![Saved card, shown by its last four digits](documentation/images/cards.png) | ![Request for a card, with the addresses of the shop and of the payment frame](documentation/images/card-approval.png) |
+| **Choosing a card in the browser** | **After the approval, without the CVV** |
+| ![Extension offering a card on a page with Stripe fields](documentation/images/card-popup.png) | ![Number and expiry date filled, security code left empty](documentation/images/card-filled.png) |
+| **Windows version** (started with Wine) | |
+| ![Main window of the Windows version](documentation/images/windows.png) | |
 
 ## Dependencies
 
@@ -89,8 +102,8 @@ sudo apt-get install -y \
 Clone the project and build liboqs inside the project directory:
 
 ```bash
-git clone https://github.com/SimedruF/PQCWallet-Core.git
-cd PQCWallet-Core
+git clone https://github.com/SimedruF/PQC_Vault.git
+cd PQC_Vault
 
 git clone --branch 0.17.0 --depth 1 \
   https://github.com/open-quantum-safe/liboqs.git liboqs
@@ -164,10 +177,36 @@ cmake --build --preset linux-fuzz
 
 ## Windows
 
-The project is built with CMake and is tested in CI on Windows using Ninja,
-vcpkg, OpenSSL, GLFW, and a locally built static liboqs. See the files under
-`windows/` and the documents under `documentation/` for the current platform
-notes.
+Extract the archive from the releases page where you can write and start `PQCWallet.exe`; it
+needs no installation or other libraries. The program is not signed, so SmartScreen may warn:
+compare its SHA-256 with `SHA256SUMS.txt` first. The browser extension is not available on
+Windows yet.
+
+The released program is built on Linux with MinGW-w64:
+
+```bash
+sudo apt-get install -y g++-mingw-w64-x86-64-posix cmake ninja-build make perl curl git
+./release/build_windows.sh   # result: build/windows-mingw/app/PQCWallet.exe
+```
+
+CI also has a build with Visual Studio, vcpkg and Ninja. The files under `windows/` are
+helper scripts for that toolchain.
+
+## Releases
+
+A tag such as `v0.4.1` starts `.github/workflows/release.yml`. It builds both systems, runs
+the tests (the Windows ones on Windows), and publishes only if all of them pass. Each release
+has:
+
+| File | Contents |
+|---|---|
+| `PQCWallet-VERSION-linux-x64.tar.gz` | application, browser bridge, extension, installer |
+| `PQCWallet-VERSION-windows-x64.zip` | `PQCWallet.exe` and fonts |
+| `PQCWallet-VERSION-browser-extension.zip` | the extension alone, for Chromium-based browsers and Firefox |
+| `PQCWallet-VERSION-tests-*` | the test programs and their results |
+| `SHA256SUMS.txt` | checksums of the files above |
+
+The checksums detect a damaged download. They are not a signature.
 
 ## Repository layout
 
@@ -183,6 +222,7 @@ documentation/               Design, format, and security notes
 browser_bridge/              Installation of the native messaging program
 browser_extension/           Browser extension and its manifests
 windows/                     Windows helper scripts
+release/                     Builds and packages of the releases
 git_setup/                   Repository synchronization tools
 ```
 

@@ -655,6 +655,7 @@ void TestService(const std::filesystem::path& directory) {
     for (const auto& record : records) log.Write(record);
     std::ifstream input(logFile);
     const std::string text((std::istreambuf_iterator<char>(input)), {});
+    input.close(); // Windows does not rename an open file
     Check(Contains(text, "Test browser\t" + ORIGIN + "\tget-password\tok"),
           "the log names the browser, website, command and result");
     bool secretFound = false;

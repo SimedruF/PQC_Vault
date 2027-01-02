@@ -1,0 +1,109 @@
+name: Release
+
+# A tag builds, tests and publishes. Started by hand, it builds and tests without publishing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0-test' }}
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 git_setup/secret_scan.py --git --history
+      - name: Release notes exist
+        if: github.ref_type == 'tag'
+        run: test -s "release/notes/$VERSION.md"
+
+  linux:
+    runs-on: ubuntu-22.04
+    env:
+      CC: gcc-12
+      CXX: g++-12
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-12 ninja-build pkg-config dbus xdg-user-dirs libssl-dev libglfw3-dev libgl1-mesa-dev libopengl-dev libdbus-1-dev libzstd-dev
+      - run: ./release/build_linux.sh build/linux-release
+      - name: Test
+        shell: bash # Stops if a command before the pipe fails
+        run: ctest --test-dir build/linux-release/app -j 2 --output-on-failure -E '^browser_extension(_firefox)?$' | tee results.txt
+      - run: ./release/package.sh linux "$VERSION" build/linux-release results.txt dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix ninja-build
+      - run: ./release/build_windows.sh build/windows-mingw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-tests
+          path: build/windows-mingw/app/*_test.exe
+          if-no-files-found: error
+      - name: Pack
+        run: |
+          echo "Run on windows-2022; the release is published only if every test passes:" > results.txt
+          (cd build/windows-mingw/app && ls *_test.exe) >> results.txt
+          ./release/package.sh windows "$VERSION" build/windows-mingw results.txt dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  windows-test:
+    needs: windows-build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-tests
+      - name: Test on Windows
+        shell: pwsh
+        run: |
+          $failed = 0
+          $tests = Get-ChildItem *_test.exe
+          foreach ($test in $tests) {
+            & $test.FullName
+            if ($LASTEXITCODE -ne 0) { Write-Output "::error::$($test.Name) failed"; $failed++ }
+            else { Write-Output "$($test.Name): passed" }
+          }
+          if ($failed -gt 0 -or $tests.Count -lt 15) { exit 1 }
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [secret-scan, linux, windows-build, windows-test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum PQCWallet-* > SHA256SUMS.txt)
+          gh release create "$VERSION" dist/* --verify-tag --prerelease \
+            --title "PQC Wallet $VERSION" --notes-file "release/notes/$VERSION.md"

@@ -54,7 +54,7 @@ std::string Settings::GetSettingsFilePath() const {
     }
     
     // If no existing file found, use the last path and create the directory
-    std::string configDir = std::filesystem::path(possiblePaths.back()).parent_path();
+    const std::filesystem::path configDir = std::filesystem::path(possiblePaths.back()).parent_path();
     if (!std::filesystem::exists(configDir)) {
         std::filesystem::create_directories(configDir);
     }
