@@ -51,10 +51,13 @@ Cardurile se adaugă în PQCWallet: „Cards”, în meniul din stânga. Extensi
   înainte de a aproba:** un card funcționează și pe un magazin fals.
 - CVV-ul nu este stocat. Extensia nu apasă butonul de plată.
 - Multe magazine pun câmpurile cardului într-un cadru al procesatorului de plăți. Pentru
-  **Stripe** merge: prima dată apasă „Allow for Stripe” în extensie și acceptă întrebarea
+  **Stripe** și **PayU** merge: prima dată apasă „Allow for …” în extensie și acceptă întrebarea
   browserului. Dacă extensia se închide, deschide-o din nou. PQCWallet arată atunci două
-  adrese: magazinul și cadrul (`js.stripe.com`). Verifică-le pe amândouă.
-- La alți procesatori folosește „Copy Number” din PQCWallet.
+  adrese: magazinul și cadrul (de exemplu `js.stripe.com` sau `secure.payu.ro`). Verifică-le pe amândouă.
+- Dacă magazinul te trimite pe pagina procesatorului, cum face de obicei **Netopia**
+  (`secure.mobilpay.ro`), nu este nevoie de „Allow”. Deschide extensia abia pe acea pagină;
+  PQCWallet arată adresa ei, nu a magazinului.
+- În rest, folosește „Copy Number” din PQCWallet.
 - Până la un audit independent, folosește un card virtual cu limită mică.
 
 ## Riscuri, pe scurt

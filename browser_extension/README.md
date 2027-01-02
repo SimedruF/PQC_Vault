@@ -52,8 +52,8 @@ spune de ce nu apar carduri.
 - Completează numărul, titularul și expirarea, inclusiv din liste. CVV-ul nu este completat.
 - Nu completează un număr împărțit în mai multe câmpuri.
 - Dacă nu poate completa tot, de exemplu lista nu conține anul cardului, o spune.
-- Cadrele procesatorilor de plăți: numai cei din `src/processors.js`, acum **Stripe**. Accesul
-  este cerut la prima folosire, cu „Allow for Stripe”, și se retrage din opțiuni. Fiecare cadru
+- Cadrele procesatorilor de plăți: numai cei din `src/processors.js`, acum **Stripe** și
+  **PayU**. Accesul este cerut la prima folosire, cu „Allow for …”, și se retrage din opțiuni. Fiecare cadru
   primește numai datele câmpurilor lui. Excepția nu se aplică parolelor.
 - Câmpurile pentru CVV sau numărul cardului nu sunt tratate ca parole, chiar dacă arată așa.
 
@@ -80,7 +80,7 @@ Parolele salvate deja în browser se importă din PQCWallet:
 | `scripting` | găsirea și completarea câmpurilor |
 | `nativeMessaging` | legătura cu PQCWallet |
 | `storage` | jetonul, opțiunile și site-urile din „Never here” |
-| `https://*.js.stripe.com/*` (opțională, oprită) | completarea cardului în cadrele Stripe; o acorzi din popup |
+| `https://*.js.stripe.com/*`, `https://secure.payu.ro/*`, `https://secure.payu.com/*` (opționale, oprite) | completarea cardului în cadrele procesatorului; o acorzi din popup |
 | `https://*/*` (opțională, oprită) | iconița din câmpuri și întrebarea despre salvare; o acorzi din opțiuni |
 
 ## Când nu completează

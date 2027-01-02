@@ -196,6 +196,11 @@ const FRAME_CASES = [
     </script>`, {"/card": CARD}, STRIPE],
   ["frame on a subdomain of the processor", frame("https://b.js.stripe.com/card"),
    {"/card": CARD}, "https://b.js.stripe.com"],
+  ["frames of PayU Romania",
+   ["/number", "/expiry", "/code"].map((path) => frame("https://secure.payu.ro" + path)).join(""),
+   {"/number": {n: CARD.n, e: "", c: ""}, "/expiry": {n: "", e: CARD.e}}, "https://secure.payu.ro"],
+  ["frame of PayU Europe", frame("https://secure.payu.com/card"), {"/card": CARD},
+   "https://secure.payu.com"],
   ["payment form of the shop beside a frame", form(PAY) + frame(`${STRIPE}/card`), {}, ""],
 
   // Hostile pages
@@ -206,7 +211,8 @@ const FRAME_CASES = [
   ["two card forms", frame(`${STRIPE}/card`) + frame(`${STRIPE}/number`), {}, undefined, "several"],
   ["frame of an unknown website", frame("https://evil.test/card"), {}, undefined, "No card field"],
   ["frame with a similar address",
-   frame("https://js.stripe.com.evil.test/card") + frame("https://evil-js.stripe.com/card"), {},
+   frame("https://js.stripe.com.evil.test/card") + frame("https://evil-js.stripe.com/card") +
+   frame("https://secure.payu.ro.evil.test/card") + frame("https://x.secure.payu.ro/card"), {},
    undefined, "No card field"],
   ["frame of the processor inside an unknown one", frame("https://evil.test/outer"), {}, undefined,
    "No card field"],
@@ -272,7 +278,7 @@ function startServers(directory) {
     response.writeHead(200, {"Content-Type": "text/html", ...(found?.[5] ?? {})});
     response.end(`<!DOCTYPE html><title>t</title><body>${body}
       ${list === FRAME_CASES ? RECEIVED : ""}<script>window.messages=[];addEventListener("message",(e)=>messages.push(e.data));
-      if (parent !== window && /stripe/.test(origin + location.host)) addEventListener("change", () =>
+      if (parent !== window && /stripe|payu/.test(origin + location.host)) addEventListener("change", () =>
         parent.postMessage({path: location.pathname, values: ${VALUES}}, "*"))</script>`);
   };
   const options = {key: fs.readFileSync(path.join(directory, "key")),

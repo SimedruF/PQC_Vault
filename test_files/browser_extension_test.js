@@ -618,9 +618,10 @@ async function test(binary) {
       await browser.send("Extensions.loadUnpacked", {path: extension});
       await sleep(1000);
     };
-    manifest.host_permissions = ["https://*.js.stripe.com/*"];
+    manifest.host_permissions = ["https://*.js.stripe.com/*", "https://secure.payu.ro/*",
+                                 "https://secure.payu.com/*"];
     await load();
-    await testFrames(browser, requests, "access to the processor");
+    await testFrames(browser, requests, "access to the processors");
     const list = await browser.open(`chrome-extension://${ID}/options.html`);
     check(await browser.until(() => list.run(
       `document.getElementById("frames").textContent.startsWith("Stripe")`)),
