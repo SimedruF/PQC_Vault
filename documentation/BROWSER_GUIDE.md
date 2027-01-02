@@ -1,9 +1,9 @@
 # Folosirea PQCWallet cu browserul
 
-Ghid pentru Linux, scris la 1 ianuarie 2027. Aplicația este experimentală și **nu a fost
+Ghid pentru Linux și Windows, actualizat la 2 ianuarie 2027. Aplicația este experimentală și **nu a fost
 auditată independent**. Folosește-o numai pentru conturi cu importanță mică.
 
-## Instalare
+## Instalare pe Linux
 
 ```bash
 ./install.sh
@@ -29,6 +29,21 @@ Apoi, în fiecare browser:
    cod.
 
 Nu șterge `build/browser_extension/`: browserul citește extensia de acolo.
+
+## Instalare pe Windows
+
+Încă neîncercată cu un browser pe un Windows real.
+
+1. Clic dreapta pe arhiva descărcată, Properties, „Unblock”, dacă apare. Apoi dezarhiveaz-o
+   într-un director în care poți scrie și pe care nu îl vei muta.
+2. Rulează `connect_browser.cmd`, fără drepturi de administrator. El copiază bridge-ul în
+   `%LOCALAPPDATA%\PQCWallet\browser_bridge` și îl înregistrează în `HKEY_CURRENT_USER` pentru
+   Chrome, Brave, Chromium și Firefox.
+3. Pornește `PQCWallet.exe`, apoi urmează cei trei pași de mai sus. Extensia este în
+   `browser_extension\chromium` sau `browser_extension\firefox`, lângă program.
+
+`connect_browser.cmd /status` arată starea, iar `connect_browser.cmd /uninstall` elimină
+legătura. După o actualizare, rulează-l din nou și apasă „Reload” la extensie.
 
 ## Folosire zilnică
 

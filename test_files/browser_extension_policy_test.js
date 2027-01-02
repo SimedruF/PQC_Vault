@@ -1,6 +1,7 @@
 // Rules for the source of the extension: few permissions, no remote code, no HTML built
 // from text. Needs only Node.js.
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
@@ -33,6 +34,22 @@ for (const [name, manifest] of Object.entries({chromium, firefox})) {
 const common = ({key, minimum_chrome_version, background, browser_specific_settings, ...rest}) =>
   rest;
 check(equal(common(chromium), common(firefox)), "both manifests agree on everything else");
+
+// The browser starts the bridge only for these identifiers. That of Chromium is made from
+// the key: the first 32 hexadecimal digits of its SHA-256, written with the letters a to p.
+const chromiumId = crypto.createHash("sha256").update(Buffer.from(chromium.key, "base64"))
+  .digest("hex").slice(0, 32).replace(/./g, (digit) => "abcdefghijklmnop"[parseInt(digit, 16)]);
+const firefoxId = firefox.browser_specific_settings.gecko.id;
+const installer = read("../browser_bridge/install.sh");
+check(installer.includes(`"${chromiumId}"`) && installer.includes(`"${firefoxId}"`),
+      "the installer for Linux allows only this extension");
+const host = (name) => JSON.parse(read(`../browser_bridge/windows/${name}.json`));
+const common_host = {name: "ro.pqcwallet.bridge", description: "PQC Wallet bridge",
+                     path: "pqcwallet-bridge.exe", type: "stdio"};
+check(equal(host("chromium"),
+            {...common_host, allowed_origins: [`chrome-extension://${chromiumId}/`]}) &&
+      equal(host("firefox"), {...common_host, allowed_extensions: [firefoxId]}),
+      "the files for Windows allow only this extension");
 
 const files = fs.readdirSync(path.join(ROOT, "src"));
 check(files.every((file) => /\.(js|html|css)$/.test(file)), "only source files", files);

@@ -1,11 +1,11 @@
 # pqcwallet-bridge
 
 Programul pornit de browser pentru extensia PQCWallet. Copiază mesajele între browser și
-socketul local al aplicației. Nu le interpretează, nu deschide seiful și nu păstrează
+socketul local al aplicației (pe Windows, un named pipe). Nu le interpretează, nu deschide seiful și nu păstrează
 nimic. Protocolul este descris în
 [BROWSER_PROTOCOL.md](../documentation/BROWSER_PROTOCOL.md).
 
-## Instalare
+## Instalare pe Linux
 
 `./install.sh` din rădăcina proiectului face și acest pas. Separat:
 
@@ -35,6 +35,26 @@ Chromium și Brave snap primesc propria copie a programului, în
 deschidă socketul de acolo. Detalii:
 [BROWSER_PROTOCOL.md](../documentation/BROWSER_PROTOCOL.md#browsere-instalate-ca-snap).
 
+## Instalare pe Windows
+
+Arhiva de release conține `connect_browser.cmd`, `browser_bridge\pqcwallet-bridge.exe` și
+manifestele din `windows/`. Scriptul nu cere drepturi de administrator:
+
+```bat
+connect_browser.cmd              instalează sau actualizează
+connect_browser.cmd /status      arată starea
+connect_browser.cmd /uninstall   elimină tot ce a instalat
+```
+
+Copiază fișierele în `%LOCALAPPDATA%\PQCWallet\browser_bridge` și scrie calea manifestului în
+`HKCU\Software\<browser>\NativeMessagingHosts\ro.pqcwallet.bridge`:
+
+| Browser | `<browser>` |
+|---|---|
+| Chrome, Brave | `Google\Chrome` (Brave citește cheia Chrome) |
+| Chromium | `Chromium` |
+| Firefox | `Mozilla` |
+
 ## Identificatorul extensiei
 
 Browserul pornește programul numai pentru extensiile din manifest:
@@ -51,7 +71,7 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApEaufD8Evygb4K6QPKtbb2js+g9EVvuIdhtd
 
 Cheia privată nu a fost păstrată. Ea este necesară numai pentru un pachet `.crx` propriu,
 nu și pentru o extensie neîmpachetată. Chrome Web Store ar atribui alt identificator,
-care trebuie atunci adăugat în `install.sh`.
+care trebuie atunci adăugat în `install.sh` și în `windows/chromium.json`.
 
 **Limită:** cheia fiind publică, oricine poate construi o extensie neîmpachetată cu același
 identificator. Protecția rămâne aprobarea browserului în PQCWallet.

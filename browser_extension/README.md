@@ -11,6 +11,9 @@ Riscurile sunt descrise în
 ./install.sh    # din rădăcina proiectului: aplicația, legătura și extensia
 ```
 
+Pe Windows, rulează `connect_browser.cmd` din arhiva de release, iar extensia este în
+`browser_extension\chromium`, lângă program.
+
 Pașii separați, pentru dezvoltare: `cmake --build build`, `./browser_bridge/install.sh`,
 `./browser_extension/build.sh`. Ghid pentru utilizator:
 [BROWSER_GUIDE.md](../documentation/BROWSER_GUIDE.md).

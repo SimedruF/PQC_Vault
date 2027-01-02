@@ -55,11 +55,17 @@ else
     license "$BUILD/deps/zstd/LICENSE" zstd.txt
     license /usr/share/doc/mingw-w64-common/copyright MinGW-w64.txt
     license /usr/share/doc/gcc-mingw-w64-base/copyright GCC-runtime.txt
+    mkdir -- "$ROOT/browser_bridge"
     cp -- "$BUILD/app/PQCWallet.exe" "$ROOT/"
-    x86_64-w64-mingw32-strip -- "$ROOT/PQCWallet.exe"
+    cp -- "$BUILD/app/pqcwallet-bridge.exe" "$PROJECT"/browser_bridge/windows/*.json \
+        "$ROOT/browser_bridge/"
+    x86_64-w64-mingw32-strip -- "$ROOT/PQCWallet.exe" "$ROOT/browser_bridge/pqcwallet-bridge.exe"
+    # cmd.exe needs the line ends of Windows
+    sed 's/$/\r/' "$PROJECT/browser_bridge/windows/connect_browser.cmd" >"$ROOT/connect_browser.cmd"
+    "$PROJECT/browser_extension/build.sh" "$ROOT/browser_extension" >/dev/null
     cp -- "$PROJECT/release/README-windows.txt" "$ROOT/README.txt"
-    cp -- "$BUILD"/app/*_test.exe "$TESTS/"
-    x86_64-w64-mingw32-strip -- "$TESTS"/*_test.exe
+    cp -- "$BUILD"/app/*_test.exe "$BUILD/app/pqcwallet-bridge.exe" "$TESTS/"
+    x86_64-w64-mingw32-strip -- "$TESTS"/*.exe
     for directory in "$ROOT" "$TESTS"; do
         python3 -m zipfile -c "$DESTINATION/${directory##*/}.zip" "$directory"
     done

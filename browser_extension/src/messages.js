@@ -1,5 +1,6 @@
 const MESSAGES = {
-  not_installed: "The connection to PQC Wallet is not installed. Run browser_bridge/install.sh.",
+  not_installed: "The connection to PQC Wallet is not installed. Run browser_bridge/install.sh, " +
+    "or connect_browser.cmd on Windows.",
   not_running: "PQC Wallet is not running, or browsers are not allowed in its Settings.",
   locked: "PQC Wallet is locked. Unlock it and try again.",
   not_associated: "This browser is not approved in PQC Wallet.",

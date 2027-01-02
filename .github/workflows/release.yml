@@ -52,7 +52,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-tests
-          path: build/windows-mingw/app/*_test.exe
+          path: |
+            build/windows-mingw/app/*_test.exe
+            build/windows-mingw/app/pqcwallet-bridge.exe
           if-no-files-found: error
       - name: Pack
         run: |
@@ -82,7 +84,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { Write-Output "::error::$($test.Name) failed"; $failed++ }
             else { Write-Output "$($test.Name): passed" }
           }
-          if ($failed -gt 0 -or $tests.Count -lt 15) { exit 1 }
+          if ($failed -gt 0 -or $tests.Count -lt 16) { exit 1 }
 
   publish:
     if: github.ref_type == 'tag'

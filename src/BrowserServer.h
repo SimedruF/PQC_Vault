@@ -11,8 +11,8 @@
 #include "BrowserTransport.h"
 
 // Carries messages between local programs of this user and the main thread, over a
-// Unix socket. Reading and writing happen on a separate thread; the contents are
-// decided by BrowserService. Available only on Linux.
+// Unix socket or, on Windows, a named pipe. Reading and writing happen on a separate thread; the contents are
+// decided by BrowserService. Available on Linux and Windows.
 class BrowserServer {
 public:
     struct Message {
@@ -22,7 +22,8 @@ public:
 
     struct Options {
         std::filesystem::path directory; // Empty: $XDG_RUNTIME_DIR/pqcwallet
-        // Each one also gets a socket. They must exist; one that is not safe is skipped.
+        std::wstring pipe;               // Windows, for tests. Empty: the pipe of this user
+        // Linux only. Each one also gets a socket. They must exist; one that is not safe is skipped.
         std::vector<std::filesystem::path> extra_directories;
         std::function<void()> wake;      // Called from the other thread for a new message
         // Time to finish sending a message, or to read a reply.
@@ -60,7 +61,8 @@ public:
     // except for one. Call when the vault is locked.
     void DropReplies(std::uint64_t keep = 0);
 
+    struct Impl; // Defined in BrowserServerImpl.h
+
 private:
-    struct Impl;
     std::unique_ptr<Impl> impl_;
 };

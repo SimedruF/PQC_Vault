@@ -1,0 +1,7 @@
+{
+  "name": "ro.pqcwallet.bridge",
+  "description": "PQC Wallet bridge",
+  "path": "pqcwallet-bridge.exe",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://fbjfbfppdmjogofdlcimdomalooenobp/"]
+}

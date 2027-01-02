@@ -179,8 +179,11 @@ cmake --build --preset linux-fuzz
 
 Extract the archive from the releases page where you can write and start `PQCWallet.exe`; it
 needs no installation or other libraries. The program is not signed, so SmartScreen may warn:
-compare its SHA-256 with `SHA256SUMS.txt` first. The browser extension is not available on
-Windows yet.
+compare its SHA-256 with `SHA256SUMS.txt` first.
+
+For the browser extension, run `connect_browser.cmd` from the same directory (no administrator
+rights), then load `browser_extension\chromium` in Chrome or Brave. This has been tested only
+with Wine, not yet with a browser on Windows.
 
 The released program is built on Linux with MinGW-w64:
 
@@ -194,14 +197,14 @@ helper scripts for that toolchain.
 
 ## Releases
 
-A tag such as `v0.4.1` starts `.github/workflows/release.yml`. It builds both systems, runs
+A tag such as `v0.5.0` starts `.github/workflows/release.yml`. It builds both systems, runs
 the tests (the Windows ones on Windows), and publishes only if all of them pass. Each release
 has:
 
 | File | Contents |
 |---|---|
 | `PQCWallet-VERSION-linux-x64.tar.gz` | application, browser bridge, extension, installer |
-| `PQCWallet-VERSION-windows-x64.zip` | `PQCWallet.exe` and fonts |
+| `PQCWallet-VERSION-windows-x64.zip` | `PQCWallet.exe`, browser bridge, extension, `connect_browser.cmd` |
 | `PQCWallet-VERSION-browser-extension.zip` | the extension alone, for Chromium-based browsers and Firefox |
 | `PQCWallet-VERSION-tests-*` | the test programs and their results |
 | `SHA256SUMS.txt` | checksums of the files above |

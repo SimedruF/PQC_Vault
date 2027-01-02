@@ -1,31 +1,31 @@
 # Protocolul dintre browser și PQCWallet (versiunea 1)
 
-Redactat la 1 ianuarie 2027. Serverul local din PQCWallet,
+Actualizat la 2 ianuarie 2027. Serverul local din PQCWallet,
 [bridge-ul](../browser_bridge/README.md) și
 [extensia](../browser_extension/README.md) sunt implementate.
 Riscurile sunt în [BROWSER_THREAT_MODEL.md](BROWSER_THREAT_MODEL.md).
 
 Serverul este oprit implicit. Se pornește din Settings, „Allow browsers on this computer
-to connect”, și există numai pe Linux.
+to connect”, și există pe Linux și Windows.
 
 ## Lanțul de comunicare
 
 ```text
-extensie --stdio--> pqcwallet-bridge --socket Unix--> PQCWallet
+extensie --stdio--> pqcwallet-bridge --socket Unix (Linux) sau named pipe (Windows)--> PQCWallet
 ```
 
 Pe ambele segmente, un mesaj este format din lungime (u32, ordinea nativă a
 octeților) și un obiect JSON UTF-8. Lungimea maximă este 64 KiB în ambele sensuri.
 Bridge-ul verifică lungimea și transmite conținutul fără să îl interpreteze.
 
-- Socket: `$XDG_RUNTIME_DIR/pqcwallet/browser.sock`, director 0700, fișier 0600.
-- PQCWallet verifică prin `SO_PEERCRED` că utilizatorul este același.
-- Un singur PQCWallet folosește socketul (`browser.lock`, în același director).
+- Linux: socketul `$XDG_RUNTIME_DIR/pqcwallet/browser.sock`, director 0700, fișier 0600.
+  PQCWallet și bridge-ul verifică prin `SO_PEERCRED` că utilizatorul este același. Un singur
+  PQCWallet folosește socketul (`browser.lock`, în același director).
+- Windows: vezi [mai jos](#windows).
 - O conexiune are o singură cerere în lucru; următoarea este citită după răspuns.
 - O lungime zero sau prea mare primește `bad_request` și închide conexiunea.
 - Dacă aplicația nu rulează, bridge-ul răspunde cu `not_running`. Nu o pornește.
-- Bridge-ul deschide câte o conexiune pentru fiecare mesaj și verifică și el, prin
-  `SO_PEERCRED`, că serverul aparține aceluiași utilizator.
+- Bridge-ul deschide câte o conexiune pentru fiecare mesaj.
 - Dacă legătura cade după trimiterea cererii, răspunsul este `connection_lost`: rezultatul
   nu este cunoscut, iar cererea nu este repetată.
 - Bridge-ul se închide când browserul închide stdin, chiar dacă așteaptă un răspuns;
@@ -148,6 +148,23 @@ păstrează ora, browserul, site-ul, comanda și rezultatul. Nu conține utiliza
 parole, carduri sau jetoane. Fișierul are permisiuni 0600 și maximum 256 KiB, plus o copie mai
 veche. **Nu este criptat**, deci arată pe ce site-uri ai cerut conturi.
 
+## Windows
+
+Pipe-ul este `\\.\pipe\ro.pqcwallet.browser.<SID-ul utilizatorului>`.
+
+- Lista de acces este protejată și conține numai utilizatorul curent. Conexiunile din rețea
+  sunt refuzate. Eticheta de integritate medie refuză procesele cu integritate scăzută.
+- Serverul creează de la început toate cele 4 locuri și refuză să pornească dacă numele este
+  deja folosit. Cât timp rulează, nimeni nu poate adăuga alt loc la același pipe.
+- Înainte de a trimite ceva, bridge-ul verifică proprietarul pipe-ului. Un alt utilizator
+  poate ocupa numele cât timp PQCWallet este închis, dar numai ca proprietar propriu: bridge-ul
+  răspunde `not_running`, iar în Settings apare o eroare.
+- Bridge-ul permite serverului să îl identifice, nu și să acționeze în numele lui.
+- Un client plecat în timpul unei cereri este observat în cel mult 200 ms.
+
+Diferență față de Linux: bridge-ul nu își poate ascunde memoria de celelalte programe ale
+aceluiași utilizator (pe Linux, `PR_SET_DUMPABLE`).
+
 ## Browsere instalate ca snap
 
 Chromium și Brave snap nu au acces la `$XDG_RUNTIME_DIR/pqcwallet`. Pentru ele,
@@ -176,6 +193,10 @@ temporare și date sintetice:
 | Chromium 159.0.8154.112 snap | da | nu a fost încercată separat | da | `~/snap/chromium/common/chromium/NativeMessagingHosts/` |
 | Brave 1.101.68 snap | da | nu a fost încercată separat | da | `~/snap/brave/current/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` |
 | Firefox 161.0.1 snap | da, manual | da, manual și automat | numai cu legătura simulată | `~/.mozilla/native-messaging-hosts/` |
+
+Windows, 2 ianuarie 2027: serverul și bridge-ul real au trecut testul `browser_pipe_test` numai
+sub **Wine 9**, care nu aplică regulile de integritate și de acces. Niciun browser nu a fost
+încă încercat pe Windows.
 
 **Neîncercate:** Chromium `.deb`, Firefox `.deb`, Edge, Opera, Vivaldi și variantele Flatpak.
 Instalatorul nu configurează Edge, Opera, Vivaldi și Flatpak.

@@ -8,8 +8,7 @@
 #include <filesystem>
 #include <algorithm>
 #include <optional>
-#include <GL/gl.h>
-#include <GLFW/glfw3.h>
+#include <GLFW/glfw3.h> // Includes the OpenGL header as each system needs it
 #include <chrono>
 #include <thread>
 #include "LoginWindow.h"

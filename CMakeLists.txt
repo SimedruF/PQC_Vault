@@ -8,6 +8,11 @@ option(PQCWALLET_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(PQCWALLET_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
 option(PQCWALLET_BUILD_FUZZERS "Build libFuzzer security targets" OFF)
 
+# The static libraries of vcpkg need the static C++ runtime in this program too.
+if(MSVC AND VCPKG_TARGET_TRIPLET MATCHES "-static$")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if(PQCWALLET_ENABLE_ASAN OR PQCWALLET_ENABLE_UBSAN)
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         message(FATAL_ERROR "ASan/UBSan require GCC or Clang in this project")
@@ -177,9 +182,15 @@ elseif(MSVC)
     target_compile_options(browserprotocol PRIVATE /W3 /utf-8)
 endif()
 
+# Each file holds the code of one system and is empty on the others.
+set(BROWSER_SERVER_SOURCES
+    src/BrowserServer.cpp
+    src/BrowserServerLinux.cpp
+    src/BrowserServerWindows.cpp
+)
 set(BROWSER_SOURCES
     src/BrowserLog.cpp
-    src/BrowserServer.cpp
+    ${BROWSER_SERVER_SOURCES}
     src/BrowserService.cpp
     src/PasswordGenerator.cpp
 )
@@ -254,6 +265,10 @@ if(WIN32)
     set_target_properties(${PROJECT_NAME} PROPERTIES
         WIN32_EXECUTABLE TRUE
     )
+    if(MSVC)
+        # No console, but the program still starts in main(), as on other systems.
+        target_link_options(${PROJECT_NAME} PRIVATE /ENTRY:mainCRTStartup)
+    endif()
     
     # Copy OpenSSL DLLs to output directory if using vcpkg
     if(VCPKG_TARGET_TRIPLET)
@@ -279,10 +294,20 @@ endif()
 
 # Started by the browser. It has no access to the vault and links no other libraries;
 # static linking lets it run where the system libraries differ, such as in a snap.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(pqcwallet-bridge src/BridgeMain.cpp)
-    target_compile_options(pqcwallet-bridge PRIVATE -Wall -Wextra)
-    if(NOT PQCWALLET_ENABLE_ASAN AND NOT PQCWALLET_ENABLE_UBSAN)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
+    add_executable(pqcwallet-bridge
+        src/BridgeMain.cpp
+        src/BridgeLinux.cpp
+        src/BridgeWindows.cpp
+    )
+    if(MSVC)
+        target_compile_options(pqcwallet-bridge PRIVATE /W3 /utf-8)
+    else()
+        target_compile_options(pqcwallet-bridge PRIVATE -Wall -Wextra)
+    endif()
+    if(WIN32)
+        target_link_libraries(pqcwallet-bridge PRIVATE advapi32)
+    elseif(NOT PQCWALLET_ENABLE_ASAN AND NOT PQCWALLET_ENABLE_UBSAN)
         target_link_options(pqcwallet-bridge PRIVATE -static)
     endif()
 endif()
@@ -569,10 +594,26 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME browser_service COMMAND browser_service_test)
 
+    if(WIN32)
+        add_executable(browser_pipe_test
+            test_files/browser_pipe_test.cpp
+            ${BROWSER_SERVER_SOURCES}
+        )
+        target_link_libraries(browser_pipe_test PRIVATE browserprotocol Threads::Threads advapi32)
+        if(MSVC)
+            target_compile_options(browser_pipe_test PRIVATE /W3 /utf-8)
+        else()
+            target_compile_options(browser_pipe_test PRIVATE -Wall -Wextra)
+        endif()
+        add_dependencies(browser_pipe_test pqcwallet-bridge)
+        # It looks for pqcwallet-bridge.exe in its own directory.
+        add_test(NAME browser_pipe COMMAND browser_pipe_test)
+    endif()
+
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(browser_server_test
             test_files/browser_server_test.cpp
-            src/BrowserServer.cpp
+            ${BROWSER_SERVER_SOURCES}
             src/InstanceLock.cpp
         )
         target_link_libraries(browser_server_test PRIVATE browserprotocol Threads::Threads)
@@ -581,7 +622,7 @@ if(BUILD_TESTING)
 
         add_executable(browser_bridge_test
             test_files/browser_bridge_test.cpp
-            src/BrowserServer.cpp
+            ${BROWSER_SERVER_SOURCES}
             src/InstanceLock.cpp
         )
         target_link_libraries(browser_bridge_test PRIVATE browserprotocol Threads::Threads)
