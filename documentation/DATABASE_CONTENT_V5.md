@@ -1,5 +1,8 @@
 # Conținutul bazei de credențiale (versiunea 5.0)
 
+> Baza folosește acum [versiunea 6.0](DATABASE_CONTENT_V6.md), care adaugă cardurile de
+> plată. Acest document descrie versiunea 5.0.
+
 Implementat la 1 ianuarie 2027. Adaugă browserele aprobate la
 [versiunea 4.0](DATABASE_CONTENT_V4.md). Intrările, adresele și regulile lor sunt
 neschimbate și sunt descrise acolo.

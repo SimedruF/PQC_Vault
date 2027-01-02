@@ -211,9 +211,11 @@ int main() {
         {"PQCDB003", 3, 131072, FormatValidation::ValidateDatabaseFile},
         {"PQCDB004", 4, 131072, FormatValidation::ValidateDatabaseFile},
         {"PQCDB005", 5, 131072, FormatValidation::ValidateDatabaseFile},
+        {"PQCDB006", 6, 131072, FormatValidation::ValidateDatabaseFile},
         {"PQCBKP01", 1, 32768, FormatValidation::ValidateBackupFile},
         {"PQCBKP02", 2, 131072, FormatValidation::ValidateBackupFile},
         {"PQCBKP03", 3, 131072, FormatValidation::ValidateBackupFile},
+        {"PQCBKP04", 4, 131072, FormatValidation::ValidateBackupFile},
     };
     for (const auto& container : containers) {
         const std::string name = container.magic;

@@ -77,7 +77,7 @@ Caracterele de control sunt refuzate.
 4. PQCWallet generează jetonul, îi păstrează numai hash-ul SHA-256 și îl trimite o
    singură dată.
 
-Hash-ul este păstrat în seif ([DATABASE_CONTENT_V5.md](DATABASE_CONTENT_V5.md)), deci
+Hash-ul este păstrat în seif ([DATABASE_CONTENT_V6.md](DATABASE_CONTENT_V6.md)), deci
 aprobarea este valabilă după repornire și numai pentru acel cont. Dacă nu poate fi salvat,
 browserul primește `internal`, fără jeton. Sunt permise maximum 16 browsere; apoi cererea
 primește `denied` până la o revocare.

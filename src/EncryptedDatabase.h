@@ -14,7 +14,7 @@
  *
  * Uses scrypt for key derivation and AES-256-GCM for authenticated encryption.
  * Entries are identified by a random id, so the same username can be used on any
- * number of websites. The content is described in documentation/DATABASE_CONTENT_V5.md.
+ * number of websites. The content is described in documentation/DATABASE_CONTENT_V6.md.
  */
 class EncryptedDatabase {
 public:
@@ -51,6 +51,34 @@ public:
         std::vector<std::string> origins;
         std::string unconfirmed_address;
     };
+
+    // One payment card. The security code (CVV) and the PIN have no field on purpose:
+    // whoever gets the vault must not get everything that a payment asks for.
+    struct Card {
+        std::string id;         // 128 random bits as hex, set by addCard()
+        std::string label;      // Name chosen by the user
+        std::string holder;     // As printed on the card; may be empty
+        std::string number;     // 12 to 19 digits
+        std::string exp_month;  // "01" to "12"
+        std::string exp_year;   // "2000" to "2099"
+        std::string notes;
+        std::string created_at; // Unix seconds
+
+        Card() = default;
+        Card(const Card&) = default;
+        Card& operator=(const Card&) = default;
+        ~Card() { SecureMemory::Cleanse(number); }
+    };
+
+    // Enough to choose a card, without its full number, holder or notes.
+    struct CardSummary {
+        std::string id;
+        std::string label;
+        std::string last_digits; // The last four
+        std::string exp_month;
+        std::string exp_year;
+    };
+    static constexpr std::size_t MAX_CARDS = 50;
 
     // A browser that may ask for logins. Only the hash of its token is known.
     struct Browser {
@@ -99,6 +127,16 @@ public:
     std::vector<EntrySummary> listEntries() const;
     // Entries that hold exactly this origin. Never matches part of an address.
     std::vector<EntrySummary> findByOrigin(const std::string& address) const;
+
+    // Removes spaces and dashes from the number and checks every field. Returns the
+    // problem as text for the user, or nullptr if the card can be saved.
+    static const char* normalizeCard(Card& card);
+    // Sorted by label. As for entries, a failed change leaves file and memory unchanged.
+    std::vector<CardSummary> listCards() const;
+    bool addCard(Card& card);
+    bool getCard(const std::string& id, Card& card) const;
+    bool updateCard(const Card& card);
+    bool deleteCard(const std::string& id);
 
     // Approved browsers, oldest first. They are part of the vault, but not of its
     // backups: a restored backup must not bring back a revoked browser.
@@ -176,7 +214,7 @@ private:
     // Applies the changes and saves the database. On failure the memory is restored.
     bool saveRecords(Changes changes);
 
-    // Re-encrypt an authenticated older file as PQCDB005 with converted content. The
+    // Re-encrypt an authenticated older file as PQCDB006 with converted content. The
     // replacement is decrypted and compared before it atomically replaces the file.
     bool migrateDatabase();
 

@@ -1,6 +1,6 @@
 # Conținutul bazei de credențiale (versiunea 4.0)
 
-> Baza folosește acum [versiunea 5.0](DATABASE_CONTENT_V5.md), care adaugă browserele
+> Baza folosește acum [versiunea 6.0](DATABASE_CONTENT_V6.md). [Versiunea 5.0](DATABASE_CONTENT_V5.md) a adăugat browserele
 > aprobate. Descrierea intrărilor și a adreselor de aici rămâne valabilă, iar conținutul
 > 4.0 este în continuare cel din backup-uri.
 

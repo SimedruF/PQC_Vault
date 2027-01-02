@@ -1,6 +1,7 @@
 #ifndef DATABASE_MANAGER_WINDOW_H
 #define DATABASE_MANAGER_WINDOW_H
 
+#include "CardsDialog.h"
 #include "CsvImportDialog.h"
 #include "EncryptedDatabase.h"
 #include <imgui.h>
@@ -41,7 +42,7 @@ public:
      */
     bool isVisible() const { return show_window_; }
 
-    // Removes a copied password from the clipboard once its delay has passed. Also
+    // Removes a copied password or card number from the clipboard once its delay has passed. Also
     // called while the application is minimized and nothing is rendered.
     void expireCopiedPassword();
     void refresh() { updateFilteredEntries(); }
@@ -87,10 +88,11 @@ private:
     std::map<std::string, std::string> statistics_;
     bool reveal_password_ = false;
     CsvImportDialog csv_import_;
+    CardsDialog cards_;
     int generated_length_ = 20;
     bool generated_symbols_ = true;
 
-    // Last password copied to the clipboard; removed from it after a delay.
+    // Last password or card number copied to the clipboard; removed from it after a delay.
     SecureMemory::SecureString copied_password_;
     std::chrono::steady_clock::time_point clipboard_clear_time_;
     bool password_verified_;
@@ -126,7 +128,7 @@ private:
     void clearInputFields();
     void clearSensitiveUiState();
     void clearBackupSensitiveState();
-    void copyPassword(const std::string& password);
+    bool copySecret(const std::string& secret);
     void clearCopiedPassword();
     
     /**

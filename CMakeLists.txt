@@ -204,6 +204,7 @@ set(SOURCES
     src/DatabaseManagerWindow.cpp
     src/CsvImport.cpp
     src/CsvImportDialog.cpp
+    src/CardsDialog.cpp
     src/InstanceLock.cpp
     src/SecureAlloc.cpp
     src/UiPrivacy.cpp

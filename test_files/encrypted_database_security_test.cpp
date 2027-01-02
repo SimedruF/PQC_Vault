@@ -67,6 +67,19 @@ EncryptedDatabase::Entry MakeEntry(const std::string& username) {
     return entry;
 }
 
+// A published test number, not a real card
+EncryptedDatabase::Card MakeCard(const std::string& label) {
+    EncryptedDatabase::Card card;
+    card.label = label;
+    card.holder = "TEST HOLDER";
+    card.number = "4242 4242-4242 4242";
+    card.exp_month = "08";
+    card.exp_year = "2031";
+    card.notes = "line 1\nline \"2\"";
+    card.created_at = "100";
+    return card;
+}
+
 SimpleJSON ToJson(const LegacyFixture::Fields& fields) {
     SimpleJSON json;
     json.data = fields;
@@ -144,7 +157,7 @@ int main() {
         const fs::path databasePath = testRoot / "vault.pqc";
         EncryptedDatabase database(databasePath.string(), password);
         success &= Expect(database.initialize(), "create encrypted database");
-        success &= Expect(HasMagic(databasePath, "PQCDB005"), "write PQCDB005 header");
+        success &= Expect(HasMagic(databasePath, "PQCDB006"), "write PQCDB006 header");
 
         const std::vector<uint8_t> emptyDatabaseEncryption = ReadAll(databasePath);
         auto alice = MakeEntry("alice");
@@ -426,7 +439,7 @@ int main() {
                                   "interrupted migration keeps the file usable: " + name);
             }
             EncryptedDatabase migrated(path.string(), password);
-            success &= Expect(migrated.initialize() && HasMagic(path, "PQCDB005") &&
+            success &= Expect(migrated.initialize() && HasMagic(path, "PQCDB006") &&
                               LegacyFixture::ScryptN(path) == 131072 &&
                               !fs::exists(path.string() + ".recovery"), "migrate " + name);
             const std::vector<uint8_t> migratedBytes = ReadAll(path);
@@ -569,7 +582,7 @@ int main() {
                                   "interrupted migration keeps PQCDB004 usable");
             }
             EncryptedDatabase migrated(path.string(), password);
-            success &= Expect(migrated.initialize() && HasMagic(path, "PQCDB005") &&
+            success &= Expect(migrated.initialize() && HasMagic(path, "PQCDB006") &&
                               !fs::exists(path.string() + ".recovery"), "migrate PQCDB004");
             const auto migratedBytes = ReadAll(path);
             EncryptedDatabase reader(path.string(), password);
@@ -602,11 +615,11 @@ int main() {
             const auto opens = [&](const SimpleJSON& content) {
                 EncryptedDatabase vault(path.string(), password);
                 return LegacyFixture::WriteContainer(
-                           path, "PQCDB005", 5, password,
-                           LegacyFixture::Bytes("PQCDBJSON5\n" + content.toEscapedString()),
+                           path, "PQCDB006", 6, password,
+                           LegacyFixture::Bytes("PQCDBJSON6\n" + content.toEscapedString()),
                            131072) && vault.initialize();
             };
-            SimpleJSON content = OlderRoot("5.0");
+            SimpleJSON content = OlderRoot("6.0");
             for (int i = 0; i < 16; ++i) {
                 content["browser_" + std::string(31, 'c') + "0123456789abcdef"[i]] =
                     browser.toEscapedString();
@@ -618,7 +631,7 @@ int main() {
                               "refuse one more browser");
             content["browser_" + id] = browser.toEscapedString();
             success &= Expect(!opens(content), "refuse content with 17 browsers");
-            content = OlderRoot("5.0");
+            content = OlderRoot("6.0");
             content["browser_x"] = browser.toEscapedString();
             success &= Expect(!opens(content), "refuse a browser with an invalid identifier");
             content.data.erase("browser_x");
@@ -629,6 +642,207 @@ int main() {
             browser["extra"] = "x";
             content["browser_" + id] = browser.toEscapedString();
             success &= Expect(!opens(content), "refuse a browser with an unknown field");
+        }
+
+        // Payment cards
+        {
+            const fs::path path = testRoot / "cards.pqc";
+            EncryptedDatabase vault(path.string(), password);
+            auto entry = MakeEntry("ana");
+            EncryptedDatabase::Browser browser{"", "n", std::string(64, 'a'), "1"};
+            success &= Expect(vault.initialize() && vault.addEntry(entry) &&
+                              vault.addBrowser(browser), "create a vault for cards");
+            auto card = MakeCard("Personal");
+            const auto before = ReadAll(path);
+            AtomicFile::Testing::FailNextWriteBeforeReplace();
+            success &= Expect(!vault.addCard(card) && card.id.empty() && vault.listCards().empty() &&
+                              ReadAll(path) == before, "a card that cannot be saved is not kept");
+
+            const auto refused = [&](auto change) {
+                auto invalid = MakeCard("Personal");
+                change(invalid);
+                return !vault.addCard(invalid) &&
+                       EncryptedDatabase::normalizeCard(invalid) != nullptr;
+            };
+            for (const std::string number :
+                 {"", "4242424242424241", "42424242424", "42424242424242424242",
+                  "4242x4242424242424", "4242\n424242424242", "0x4242424242424242"}) {
+                success &= Expect(refused([&](auto& c) { c.number = number; }),
+                                  "refuse card number: " + number);
+            }
+            for (const std::string month : {"", "0", "00", "13", "8", "1a", " 8", "008"}) {
+                success &= Expect(refused([&](auto& c) { c.exp_month = month; }),
+                                  "refuse month: " + month);
+            }
+            for (const std::string year : {"", "31", "1999", "2100", "20x1", "20311"}) {
+                success &= Expect(refused([&](auto& c) { c.exp_year = year; }),
+                                  "refuse year: " + year);
+            }
+            success &= Expect(refused([](auto& c) { c.label.clear(); }) &&
+                              refused([](auto& c) { c.label = "a\nb"; }) &&
+                              refused([](auto& c) { c.holder = "a\x01"; }) &&
+                              refused([](auto& c) { c.notes = "a\x01"; }) &&
+                              ReadAll(path) == before, "refuse invalid card fields");
+
+            success &= Expect(vault.addCard(card) && card.id.size() == 32 &&
+                              card.number == "4242424242424242", "save a card");
+            auto second = MakeCard("Business");
+            second.holder.clear();
+            second.number = "378282246310005"; // 15 digits
+            success &= Expect(vault.addCard(second), "save a second card");
+
+            EncryptedDatabase reader(path.string(), password);
+            EncryptedDatabase::Card stored;
+            success &= Expect(reader.initialize() && reader.getCard(card.id, stored) &&
+                              stored.label == "Personal" && stored.holder == "TEST HOLDER" &&
+                              stored.number == "4242424242424242" && stored.exp_month == "08" &&
+                              stored.exp_year == "2031" && stored.notes == card.notes &&
+                              stored.created_at == "100", "keep every field of a card");
+            const auto cards = reader.listCards();
+            success &= Expect(cards.size() == 2 && cards[0].label == "Business" &&
+                              cards[0].last_digits == "0005" && cards[1].last_digits == "4242" &&
+                              cards[1].id == card.id && reader.listEntries().size() == 1 &&
+                              reader.listBrowsers().size() == 1 &&
+                              reader.getStatistics()["Payment Cards"] == "2" &&
+                              reader.getStatistics()["Total Entries"] == "1",
+                              "cards are listed apart from entries");
+            success &= Expect(!reader.getEntry(card.id, loaded) &&
+                              !reader.getCard(entry.id, stored) && !reader.deleteCard(entry.id) &&
+                              !reader.deleteEntry(card.id), "a card is not an entry");
+
+            auto edited = card;
+            edited.label = "Renamed";
+            edited.number = "5555 5555 5555 4444";
+            const auto beforeEdit = ReadAll(path);
+            AtomicFile::Testing::FailNextWriteBeforeReplace();
+            success &= Expect(!reader.updateCard(edited) && ReadAll(path) == beforeEdit &&
+                              reader.getCard(card.id, stored) && stored.label == "Personal",
+                              "interrupted edit keeps the card");
+            AtomicFile::Testing::FailNextWriteBeforeReplace();
+            success &= Expect(!reader.deleteCard(card.id) && ReadAll(path) == beforeEdit &&
+                              reader.getCard(card.id, stored), "interrupted delete keeps the card");
+            auto unknown = edited;
+            unknown.id = std::string(32, 'a');
+            success &= Expect(!reader.updateCard(unknown) && reader.updateCard(edited) &&
+                              reader.getCard(card.id, stored) &&
+                              stored.number == "5555555555554444" && stored.label == "Renamed",
+                              "edit only a card that exists");
+
+            const std::string newPassword = "another master password";
+            success &= Expect(reader.changeMasterPassword(password, newPassword) &&
+                              reader.deleteCard(second.id) && !reader.deleteCard(second.id),
+                              "rekey and delete a card");
+            EncryptedDatabase again(path.string(), newPassword);
+            success &= Expect(again.initialize() && again.listCards().size() == 1 &&
+                              again.getCard(card.id, stored) && stored.label == "Renamed",
+                              "cards last after a new master password");
+            again.lock();
+            success &= Expect(again.listCards().empty() && !again.getCard(card.id, stored) &&
+                              !again.addCard(second) && !again.updateCard(edited) &&
+                              !again.deleteCard(card.id), "no cards while locked");
+        }
+
+        // PQCDB005 differs only by the cards.
+        {
+            const std::string id(32, 'd');
+            SimpleJSON card;
+            card["label"] = "Card";
+            card["holder"] = "";
+            card["number"] = "4242424242424242";
+            card["exp_month"] = "08";
+            card["exp_year"] = "2031";
+            card["notes"] = "";
+            card["created_at"] = "1";
+            SimpleJSON browser;
+            browser["name"] = "n";
+            browser["token_hash"] = std::string(64, 'a');
+            browser["created_at"] = "1";
+            SimpleJSON entry;
+            for (const char* field : {"title", "username", "email", "origins",
+                                      "unconfirmed_address", "notes", "password",
+                                      "encrypted_password", "salt", "created_at", "last_used"}) {
+                entry[field] = std::string("value-") + field;
+            }
+            const fs::path path = testRoot / "version5.pqc";
+            const auto write = [&](const SimpleJSON& content, int version) {
+                const std::string digit = std::to_string(version);
+                return LegacyFixture::WriteContainer(
+                    path, "PQCDB00" + digit, static_cast<std::uint32_t>(version), password,
+                    LegacyFixture::Bytes("PQCDBJSON" + digit + "\n" + content.toEscapedString()),
+                    131072);
+            };
+            SimpleJSON root = OlderRoot("5.0");
+            root["entry_" + id] = entry.toEscapedString();
+            root["browser_" + id] = browser.toEscapedString();
+            success &= Expect(write(root, 5), "create PQCDB005");
+            const auto previousBytes = ReadAll(path);
+            EncryptedDatabase wrong(path.string(), "wrong password");
+            success &= Expect(!wrong.initialize() && ReadAll(path) == previousBytes,
+                              "wrong password does not migrate PQCDB005");
+            {
+                AtomicFile::Testing::FailNextWriteBeforeReplace();
+                EncryptedDatabase interrupted(path.string(), password);
+                success &= Expect(interrupted.initialize() && ReadAll(path) == previousBytes &&
+                                  interrupted.listEntries().size() == 1,
+                                  "interrupted migration keeps PQCDB005 usable");
+            }
+            EncryptedDatabase migrated(path.string(), password);
+            success &= Expect(migrated.initialize() && HasMagic(path, "PQCDB006") &&
+                              !fs::exists(path.string() + ".recovery"), "migrate PQCDB005");
+            const auto migratedBytes = ReadAll(path);
+            EncryptedDatabase reader(path.string(), password);
+            success &= Expect(reader.initialize() && ReadAll(path) == migratedBytes &&
+                              reader.getEntry(id, loaded) && loaded.title == "value-title" &&
+                              loaded.password == "value-password" &&
+                              loaded.notes == "value-notes" && reader.listBrowsers().size() == 1 &&
+                              reader.listBrowsers()[0].id == id && reader.listCards().empty(),
+                              "keep entries and approvals from PQCDB005");
+            auto tampered = previousBytes;
+            tampered.back() ^= 0x01;
+            success &= Expect(LegacyFixture::Write(path, tampered), "tamper PQCDB005");
+            EncryptedDatabase modified(path.string(), password);
+            success &= Expect(!modified.initialize() && ReadAll(path) == tampered,
+                              "modified PQCDB005 is rejected and not migrated");
+
+            root["card_" + id] = card.toEscapedString();
+            success &= Expect(write(root, 5), "create PQCDB005 with a card");
+            EncryptedDatabase mixed(path.string(), password);
+            success &= Expect(!mixed.initialize(), "PQCDB005 cannot hold cards");
+
+            const auto opens = [&](const SimpleJSON& content) {
+                EncryptedDatabase vault(path.string(), password);
+                return write(content, 6) && vault.initialize();
+            };
+            SimpleJSON content = OlderRoot("6.0");
+            for (int i = 0; i < 50; ++i) {
+                content["card_" + std::string(30, 'c') + std::to_string(10 + i)] =
+                    card.toEscapedString();
+            }
+            success &= Expect(opens(content), "accept 50 cards");
+            EncryptedDatabase full(path.string(), password);
+            auto extra = MakeCard("Extra");
+            success &= Expect(full.initialize() && !full.addCard(extra), "refuse one more card");
+            content["card_" + id] = card.toEscapedString();
+            success &= Expect(!opens(content), "refuse content with 51 cards");
+
+            const auto opensCard = [&](const std::string& key, const SimpleJSON& record) {
+                SimpleJSON single = OlderRoot("6.0");
+                single[key] = record.toEscapedString();
+                return opens(single);
+            };
+            success &= Expect(opensCard("card_" + id, card) && !opensCard("card_x", card),
+                              "refuse a card with an invalid identifier");
+            for (const auto& [field, value] :
+                 {std::pair<const char*, const char*>{"label", ""}, {"number", "4242"},
+                  {"number", "4242 4242 4242 4242"}, {"exp_month", "13"}, {"exp_year", "31"},
+                  {"created_at", ""}, {"cvv", "123"}}) {
+                auto invalid = card;
+                invalid[field] = value;
+                success &= Expect(!opensCard("card_" + id, invalid),
+                                  std::string("refuse a stored card with a wrong ") + field);
+            }
+            card.data.erase("holder");
+            success &= Expect(!opensCard("card_" + id, card), "refuse a card without a field");
         }
 
         // SHA-256("secret" + "salt"), computed independently
@@ -644,9 +858,9 @@ int main() {
                                   "PQCWALLET_DB_v1.0\n" + root.toJsonString())),
                               "create legacy plaintext database fixture");
             EncryptedDatabase reader(path.string(), password);
-            success &= Expect(reader.initialize() && HasMagic(path, "PQCDB005") &&
+            success &= Expect(reader.initialize() && HasMagic(path, "PQCDB006") &&
                               reader.listEntries().size() == 1,
-                              "rewrite plaintext database as PQCDB005");
+                              "rewrite plaintext database as PQCDB006");
             const std::string id = finds(reader, "verifier").id;
             success &= Expect(reader.verifyPassword(id, "secret") &&
                               !reader.verifyPassword(id, "Secret"),
@@ -678,7 +892,7 @@ int main() {
                           "keep the encrypted original of a damaged database");
 
         // Authenticated but malformed content is refused and left unchanged.
-        SimpleJSON root = OlderRoot("5.0");
+        SimpleJSON root = OlderRoot("6.0");
         const std::string validRoot = root.toEscapedString();
         root["entry_" + std::string(32, 'a')] = "{}";
         const std::string badEntry = root.toEscapedString();
@@ -686,14 +900,14 @@ int main() {
         root["user_old"] = "{}";
         const std::string badKey = root.toEscapedString();
         for (const std::string& text :
-             {"PQCDBJSON5\n" + badEntry, "PQCDBJSON5\n" + badKey, "PQCDBJSON3\n" + validRoot,
-              validRoot, "PQCDBJSON5\n" + validRoot + " ",
-              "PQCDBJSON5\n" + OlderRoot("3.0").toEscapedString(), std::string("PQCDBJSON5\n"),
+             {"PQCDBJSON6\n" + badEntry, "PQCDBJSON6\n" + badKey, "PQCDBJSON3\n" + validRoot,
+              validRoot, "PQCDBJSON6\n" + validRoot + " ",
+              "PQCDBJSON6\n" + OlderRoot("3.0").toEscapedString(), std::string("PQCDBJSON6\n"),
               "PQCDBJSON4\n" + validRoot}) {
             const fs::path path = testRoot / "malformed.pqc";
-            success &= Expect(LegacyFixture::WriteContainer(path, "PQCDB005", 5, password,
+            success &= Expect(LegacyFixture::WriteContainer(path, "PQCDB006", 6, password,
                                                             LegacyFixture::Bytes(text), 131072),
-                              "create malformed PQCDB005");
+                              "create malformed PQCDB006");
             const auto bytes = ReadAll(path);
             EncryptedDatabase reader(path.string(), password);
             success &= Expect(!reader.initialize() && ReadAll(path) == bytes,

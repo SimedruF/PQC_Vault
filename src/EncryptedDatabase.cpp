@@ -39,25 +39,38 @@ constexpr ContainerFormat DATABASE_V4 = {
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '4'}, 4, KdfParams::SCRYPT_CURRENT};
 constexpr ContainerFormat DATABASE_V5 = {
     {'P', 'Q', 'C', 'D', 'B', '0', '0', '5'}, 5, KdfParams::SCRYPT_CURRENT};
+constexpr ContainerFormat DATABASE_V6 = {
+    {'P', 'Q', 'C', 'D', 'B', '0', '0', '6'}, 6, KdfParams::SCRYPT_CURRENT};
 constexpr ContainerFormat BACKUP_V1 = {
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '1'}, 1, KdfParams::SCRYPT_LEGACY};
 constexpr ContainerFormat BACKUP_V2 = {
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '2'}, 2, KdfParams::SCRYPT_CURRENT};
 constexpr ContainerFormat BACKUP_V3 = {
     {'P', 'Q', 'C', 'B', 'K', 'P', '0', '3'}, 3, KdfParams::SCRYPT_CURRENT};
+constexpr ContainerFormat BACKUP_V4 = {
+    {'P', 'Q', 'C', 'B', 'K', 'P', '0', '4'}, 4, KdfParams::SCRYPT_CURRENT};
 // Content prefixes. Every container version holds only its own content version, except
 // that PQCDB003 and PQCBKP02 may also hold the original unescaped text, which starts
-// directly with '{'. PQCBKP03 holds content 4.0, which has no approved browsers.
-constexpr char CONTENT_V5_PREFIX[] = "PQCDBJSON5\n";
-constexpr char CONTENT_V4_PREFIX[] = "PQCDBJSON4\n";
+// directly with '{'. Backups never hold approved browsers: PQCBKP03 holds content 4.0
+// and PQCBKP04 holds content 6.0 without them.
+struct ContentFormat {
+    const char* prefix;
+    const char* version;
+    bool browsers;
+    bool cards;
+};
+constexpr ContentFormat CONTENT_V4 = {"PQCDBJSON4\n", "4.0", false, false};
+constexpr ContentFormat CONTENT_V5 = {"PQCDBJSON5\n", "5.0", true, false};
+constexpr ContentFormat CONTENT_V6 = {"PQCDBJSON6\n", "6.0", true, true};
+constexpr ContentFormat CONTENT_V6_BACKUP = {"PQCDBJSON6\n", "6.0", false, true};
 constexpr char CONTENT_V3_PREFIX[] = "PQCDBJSON3\n";
+constexpr char BACKUP_V4_PREFIX[] = "PQCBKJSON4\n";
 constexpr char BACKUP_V3_PREFIX[] = "PQCBKJSON3\n";
 constexpr char BACKUP_V2_PREFIX[] = "PQCBKJSON2\n";
-constexpr char CONTENT_VERSION[] = "5.0";
-constexpr char CONTENT_V4_VERSION[] = "4.0";
 constexpr char CONTENT_ALGORITHM[] = "scrypt/AES-256-GCM";
 constexpr char ENTRY_KEY_PREFIX[] = "entry_";
 constexpr char BROWSER_KEY_PREFIX[] = "browser_";
+constexpr char CARD_KEY_PREFIX[] = "card_";
 constexpr size_t MAX_BROWSER_NAME = 64;
 constexpr size_t RECORD_ID_BYTES = 16;
 constexpr size_t MAX_ORIGINS = 50;
@@ -314,7 +327,7 @@ bool DecryptAuthenticatedPayload(const ContainerFormat& format,
 bool EncryptDatabasePayload(const std::string& password,
                             const std::string& plaintext,
                             std::vector<uint8_t>& output) {
-    return EncryptAuthenticatedPayload(DATABASE_V5, password, plaintext, output);
+    return EncryptAuthenticatedPayload(DATABASE_V6, password, plaintext, output);
 }
 
 bool DecryptDatabasePayload(const std::string& password,
@@ -324,14 +337,15 @@ bool DecryptDatabasePayload(const std::string& password,
            DecryptAuthenticatedPayload(HasMagic(input, DATABASE_V2)   ? DATABASE_V2
                                        : HasMagic(input, DATABASE_V3) ? DATABASE_V3
                                        : HasMagic(input, DATABASE_V4) ? DATABASE_V4
-                                                                      : DATABASE_V5,
+                                       : HasMagic(input, DATABASE_V5) ? DATABASE_V5
+                                                                      : DATABASE_V6,
                                        password, input, plaintext);
 }
 
 bool EncryptBackupPayload(const std::string& password,
                           const std::string& plaintext,
                           std::vector<uint8_t>& output) {
-    return EncryptAuthenticatedPayload(BACKUP_V3, password, plaintext, output);
+    return EncryptAuthenticatedPayload(BACKUP_V4, password, plaintext, output);
 }
 
 bool DecryptBackupPayload(const std::string& password,
@@ -340,7 +354,8 @@ bool DecryptBackupPayload(const std::string& password,
     return FormatValidation::ValidateBackupFile(input.data(), input.size()) &&
            DecryptAuthenticatedPayload(HasMagic(input, BACKUP_V1)   ? BACKUP_V1
                                        : HasMagic(input, BACKUP_V2) ? BACKUP_V2
-                                                                    : BACKUP_V3,
+                                       : HasMagic(input, BACKUP_V3) ? BACKUP_V3
+                                                                    : BACKUP_V4,
                                        password, input, plaintext);
 }
 
@@ -510,14 +525,78 @@ bool DecodeBrowser(const std::string& id, const std::string& text,
     return IsValidBrowser(browser);
 }
 
+// The checks that hold for every stored card. The check digit is verified only when a
+// card is entered, so that a later change of that rule cannot lock the database.
+bool IsValidCard(const EncryptedDatabase::Card& card) {
+    using Database = EncryptedDatabase;
+    const auto digits = [](const std::string& text, size_t least, size_t most) {
+        return text.size() >= least && text.size() <= most &&
+               text.find_first_not_of("0123456789") == std::string::npos;
+    };
+    return IsRecordId(card.id) && !card.label.empty() && Database::isStorableField(card.label) &&
+           Database::isStorableField(card.holder) && Database::isStorableText(card.notes) &&
+           digits(card.number, 12, 19) && digits(card.exp_month, 2, 2) &&
+           card.exp_month >= "01" && card.exp_month <= "12" && digits(card.exp_year, 4, 4) &&
+           card.exp_year.compare(0, 2, "20") == 0 && digits(card.created_at, 1, 20);
+}
+
+// The returned text holds the card number; the caller cleanses it.
+std::string EncodeCard(const EncryptedDatabase::Card& card) {
+    SimpleJSON json;
+    json["label"] = card.label;
+    json["holder"] = card.holder;
+    json["number"] = card.number;
+    json["exp_month"] = card.exp_month;
+    json["exp_year"] = card.exp_year;
+    json["notes"] = card.notes;
+    json["created_at"] = card.created_at;
+    std::string text = json.toEscapedString();
+    CleanseJson(json);
+    return text;
+}
+
+bool DecodeCard(const std::string& id, const std::string& text, EncryptedDatabase::Card& card) {
+    constexpr const char* fields[] = {"label", "holder", "number", "exp_month", "exp_year",
+                                      "notes", "created_at"};
+    SimpleJSON json;
+    bool valid = json.parseEscaped(text) && json.data.size() == std::size(fields) &&
+        std::all_of(std::begin(fields), std::end(fields),
+                    [&json](const char* field) { return json.isMember(field); });
+    if (valid) {
+        SecureMemory::Cleanse(card.number);
+        card.id = id;
+        card.label = json["label"];
+        card.holder = json["holder"];
+        card.number = json["number"];
+        card.exp_month = json["exp_month"];
+        card.exp_year = json["exp_year"];
+        card.notes = json["notes"];
+        card.created_at = json["created_at"];
+        valid = IsValidCard(card);
+    }
+    CleanseJson(json);
+    return valid;
+}
+
+// Luhn checksum, which finds a mistyped digit.
+bool HasValidCheckDigit(const std::string& number) {
+    int sum = 0;
+    bool twice = false;
+    for (auto digit = number.rbegin(); digit != number.rend(); ++digit, twice = !twice) {
+        const int value = (*digit - '0') * (twice ? 2 : 1);
+        sum += value > 9 ? value - 9 : value;
+    }
+    return sum % 10 == 0;
+}
+
 std::string EncodeDatabase(const SimpleJSON& json) {
     std::string members = json.toEscapedString();
-    std::string payload = CONTENT_V5_PREFIX + members;
+    std::string payload = CONTENT_V6.prefix + members;
     SecureMemory::Cleanse(members);
     return payload;
 }
 
-// Content 4.0 for backups: everything except the approved browsers.
+// Content for backups: everything except the approved browsers.
 std::string EncodeBackupContent(const SimpleJSON& json) {
     SimpleJSON content;
     for (const auto& [key, value] : json.data) {
@@ -525,36 +604,40 @@ std::string EncodeBackupContent(const SimpleJSON& json) {
             content.data[key] = value;
         }
     }
-    content["version"] = CONTENT_V4_VERSION;
     std::string members = content.toEscapedString();
-    std::string payload = CONTENT_V4_PREFIX + members;
+    std::string payload = CONTENT_V6_BACKUP.prefix + members;
     SecureMemory::Cleanse(members);
     CleanseJson(content);
     return payload;
 }
 
-// Strict reader for content versions 4.0 and 5.0, which differ only by the approved
-// browsers. Addresses are not normalized again: a later change of the address rules
+// Strict reader for content versions 4.0 to 6.0, which differ only by the kinds of
+// records that they may hold. Addresses are not normalized again: a later change of the address rules
 // must not lock the user out of the database.
-bool DecodeDatabase(const std::string& payload, bool older, SimpleJSON& json) {
-    const char* prefix = older ? CONTENT_V4_PREFIX : CONTENT_V5_PREFIX;
-    if (!HasPrefix(payload, prefix)) {
+bool DecodeDatabase(const std::string& payload, const ContentFormat& format,
+                    SimpleJSON& json) {
+    if (!HasPrefix(payload, format.prefix)) {
         return false;
     }
-    std::string members = payload.substr(std::char_traits<char>::length(prefix));
+    std::string members = payload.substr(std::char_traits<char>::length(format.prefix));
     bool valid = json.parseEscaped(members) &&
-                 json["version"] == (older ? CONTENT_V4_VERSION : CONTENT_VERSION) &&
+                 json["version"] == format.version &&
                  json["algorithm"] == CONTENT_ALGORITHM && !json["created_at"].empty();
     SecureMemory::Cleanse(members);
     size_t browsers = 0;
+    size_t cards = 0;
     for (const auto& [key, value] : json.data) {
         if (!valid || IsHeaderKey(key)) {
             continue;
         }
-        if (!older && HasPrefix(key, BROWSER_KEY_PREFIX)) {
+        if (format.browsers && HasPrefix(key, BROWSER_KEY_PREFIX)) {
             EncryptedDatabase::Browser browser;
             valid = ++browsers <= EncryptedDatabase::MAX_BROWSERS &&
                     DecodeBrowser(key.substr(sizeof(BROWSER_KEY_PREFIX) - 1), value, browser);
+        } else if (format.cards && HasPrefix(key, CARD_KEY_PREFIX)) {
+            EncryptedDatabase::Card card;
+            valid = ++cards <= EncryptedDatabase::MAX_CARDS &&
+                    DecodeCard(key.substr(sizeof(CARD_KEY_PREFIX) - 1), value, card);
         } else {
             EncryptedDatabase::Entry entry;
             valid = HasPrefix(key, ENTRY_KEY_PREFIX) &&
@@ -562,7 +645,7 @@ bool DecodeDatabase(const std::string& payload, bool older, SimpleJSON& json) {
         }
     }
     if (valid) {
-        json["version"] = CONTENT_VERSION;
+        json["version"] = CONTENT_V6.version;
     } else {
         CleanseJson(json);
     }
@@ -651,7 +734,7 @@ bool DecodeOlderDatabase(const std::string& payload, SimpleJSON& json, bool& los
         CleanseJson(record);
     }
 
-    json["version"] = CONTENT_VERSION;
+    json["version"] = CONTENT_V6.version;
     json["algorithm"] = CONTENT_ALGORITHM;
     json["created_at"] = older["created_at"].empty() ? "0" : older["created_at"];
     CleanseJson(older);
@@ -732,7 +815,7 @@ bool EncryptedDatabase::initialize() {
         }
     } else {
         std::cout << "[NEW] Creating encrypted database..." << std::endl;
-        database_json_.data["version"] = CONTENT_VERSION;
+        database_json_.data["version"] = CONTENT_V6.version;
         database_json_.data["created_at"] = std::to_string(std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
         database_json_.data["algorithm"] = CONTENT_ALGORITHM;
         is_loaded_ = true;
@@ -855,6 +938,82 @@ bool EncryptedDatabase::deleteEntry(const std::string& id) {
            saveRecords({{EntryKey(id), std::nullopt}});
 }
 
+const char* EncryptedDatabase::normalizeCard(Card& card) {
+    std::string digits;
+    digits.reserve(card.number.size()); // No copies left behind by growing
+    std::copy_if(card.number.begin(), card.number.end(), std::back_inserter(digits),
+                 [](char c) { return c != ' ' && c != '-'; });
+    SecureMemory::Cleanse(card.number);
+    card.number = digits;
+    SecureMemory::Cleanse(digits);
+
+    if (card.label.empty()) {
+        return "Card name cannot be empty";
+    }
+    if (!isStorableField(card.label) || !isStorableField(card.holder) ||
+        !isStorableText(card.notes)) {
+        return "Fields cannot contain control characters";
+    }
+    if (card.number.size() < 12 || card.number.size() > 19 ||
+        card.number.find_first_not_of("0123456789") != std::string::npos) {
+        return "The card number must have 12 to 19 digits";
+    }
+    if (!HasValidCheckDigit(card.number)) {
+        return "The card number is not valid; check its digits";
+    }
+    Card complete = card; // The id and the date are not typed by the user
+    complete.id.assign(RECORD_ID_BYTES * 2, '0');
+    complete.created_at = "0";
+    return IsValidCard(complete) ? nullptr : "The expiry date must be a month and a year";
+}
+
+std::vector<EncryptedDatabase::CardSummary> EncryptedDatabase::listCards() const {
+    std::vector<CardSummary> cards;
+    for (auto record = database_json_.data.lower_bound(CARD_KEY_PREFIX);
+         is_loaded_ && record != database_json_.data.end() &&
+         HasPrefix(record->first, CARD_KEY_PREFIX); ++record) {
+        Card card;
+        if (DecodeCard(record->first.substr(sizeof(CARD_KEY_PREFIX) - 1), record->second, card)) {
+            cards.push_back({card.id, card.label, card.number.substr(card.number.size() - 4),
+                             card.exp_month, card.exp_year});
+        }
+    }
+    std::sort(cards.begin(), cards.end(), [](const auto& left, const auto& right) {
+        return std::tie(left.label, left.id) < std::tie(right.label, right.id);
+    });
+    return cards;
+}
+
+bool EncryptedDatabase::addCard(Card& card) {
+    Card added = card;
+    if (!is_loaded_ || listCards().size() >= MAX_CARDS || normalizeCard(added) != nullptr ||
+        !GenerateRecordId(added.id) || database_json_.isMember(CARD_KEY_PREFIX + added.id) ||
+        !IsValidCard(added) ||
+        !saveRecords({{CARD_KEY_PREFIX + added.id, EncodeCard(added)}})) {
+        return false;
+    }
+    card = added;
+    return true;
+}
+
+bool EncryptedDatabase::getCard(const std::string& id, Card& card) const {
+    const auto stored = database_json_.data.find(CARD_KEY_PREFIX + id);
+    return is_loaded_ && stored != database_json_.data.end() &&
+           DecodeCard(id, stored->second, card);
+}
+
+bool EncryptedDatabase::updateCard(const Card& card) {
+    Card updated = card;
+    return is_loaded_ && database_json_.isMember(CARD_KEY_PREFIX + card.id) &&
+           normalizeCard(updated) == nullptr && IsValidCard(updated) &&
+           saveRecords({{CARD_KEY_PREFIX + updated.id, EncodeCard(updated)}});
+}
+
+bool EncryptedDatabase::deleteCard(const std::string& id) {
+    return is_loaded_ && database_json_.isMember(CARD_KEY_PREFIX + id) &&
+           saveRecords({{CARD_KEY_PREFIX + id, std::nullopt}});
+}
+
 std::vector<EncryptedDatabase::Browser> EncryptedDatabase::listBrowsers() const {
     std::vector<Browser> browsers;
     for (auto record = database_json_.data.lower_bound(BROWSER_KEY_PREFIX);
@@ -972,10 +1131,15 @@ bool EncryptedDatabase::loadDatabase() {
     file.close();
 
     std::string jsonData;
-    const bool current = HasMagic(fileContent, DATABASE_V5);
-    const bool previous = HasMagic(fileContent, DATABASE_V4);
+    const bool current = HasMagic(fileContent, DATABASE_V6);
+    // Versions whose content needs no conversion
+    const ContentFormat* content = current                            ? &CONTENT_V6
+                                   : HasMagic(fileContent, DATABASE_V5) ? &CONTENT_V5
+                                   : HasMagic(fileContent, DATABASE_V4) ? &CONTENT_V4
+                                                                        : nullptr;
     needs_migration_ = false;
-    if (current || previous || HasMagic(fileContent, DATABASE_V3) || HasMagic(fileContent, DATABASE_V2)) {
+    if (content != nullptr || HasMagic(fileContent, DATABASE_V3) ||
+        HasMagic(fileContent, DATABASE_V2)) {
         if (!DecryptDatabasePayload(master_password_.get(), fileContent, jsonData)) {
             std::cerr << "[X] Database authentication failed: wrong password or modified data"
                       << std::endl;
@@ -994,13 +1158,13 @@ bool EncryptedDatabase::loadDatabase() {
         jsonData.assign(reinterpret_cast<const char*>(fileContent.data() + legacyHeaderSize),
                         fileContent.size() - legacyHeaderSize);
         is_modified_ = true;
-        std::cout << "[MIGRATE] Loaded legacy plaintext database; converting to PQCDB005"
+        std::cout << "[MIGRATE] Loaded legacy plaintext database; converting to PQCDB006"
                   << std::endl;
     }
 
     bool lossless = true;
-    const bool decoded = current || previous
-                                 ? DecodeDatabase(jsonData, previous, database_json_)
+    const bool decoded = content != nullptr
+                                 ? DecodeDatabase(jsonData, *content, database_json_)
                                  : DecodeOlderDatabase(jsonData, database_json_, lossless);
     SecureMemory::Cleanse(jsonData);
     if (!decoded) {
@@ -1051,7 +1215,7 @@ bool EncryptedDatabase::saveDatabase() {
 
     is_modified_ = false;
     needs_migration_ = false;
-    std::cout << "[OK] Database saved as PQCDB005 (scrypt + AES-256-GCM)" << std::endl;
+    std::cout << "[OK] Database saved as PQCDB006 (scrypt + AES-256-GCM)" << std::endl;
     return true;
 }
 
@@ -1063,7 +1227,7 @@ bool EncryptedDatabase::migrateDatabase() {
         return false;
     }
     needs_migration_ = false;
-    std::cout << "[MIGRATE] Database re-encrypted as PQCDB005" << std::endl;
+    std::cout << "[MIGRATE] Database re-encrypted as PQCDB006" << std::endl;
     return true;
 }
 
@@ -1102,6 +1266,7 @@ std::map<std::string, std::string> EncryptedDatabase::getStatistics() const {
         {"Recoverable Passwords", std::to_string(recoverable)},
         {"Verify Only", std::to_string(total - recoverable)},
         {"Addresses to Confirm", std::to_string(unconfirmed)},
+        {"Payment Cards", std::to_string(listCards().size())},
         {"Database Path", database_path_},
         {"Encryption Algorithm", CONTENT_ALGORITHM},
         {"Status", is_loaded_ ? "Loaded" : "Not Loaded"},
@@ -1128,14 +1293,14 @@ bool EncryptedDatabase::exportBackup(const std::string& backup_path, const std::
     }
 
     SimpleJSON envelope;
-    envelope["backup_version"] = "3";
+    envelope["backup_version"] = "4";
     envelope["created_at"] = std::to_string(
         std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
     std::string databasePayload = EncodeBackupContent(database_json_);
     envelope["database_payload"] = databasePayload;
 
     std::string envelopeMembers = envelope.toEscapedString();
-    std::string plaintext = BACKUP_V3_PREFIX + envelopeMembers;
+    std::string plaintext = BACKUP_V4_PREFIX + envelopeMembers;
     SecureMemory::Cleanse(envelopeMembers);
     SecureMemory::Cleanse(databasePayload);
     std::vector<uint8_t> encryptedBackup;
@@ -1152,7 +1317,7 @@ bool EncryptedDatabase::exportBackup(const std::string& backup_path, const std::
         return false;
     }
 
-    std::cout << "[OK] Database backup exported as PQCBKP03: " << backupAbsolute
+    std::cout << "[OK] Database backup exported as PQCBKP04: " << backupAbsolute
               << std::endl;
     return true;
 }
@@ -1185,13 +1350,16 @@ bool EncryptedDatabase::importBackup(const std::string& backup_path, const std::
 
     SimpleJSON envelope;
     bool envelopeValid = false;
-    const bool current = HasMagic(encryptedBackup, BACKUP_V3);
-    if (current || HasPrefix(envelopeText, BACKUP_V2_PREFIX)) {
-        const char* prefix = current ? BACKUP_V3_PREFIX : BACKUP_V2_PREFIX;
+    const bool current = HasMagic(encryptedBackup, BACKUP_V4);
+    const bool previous = HasMagic(encryptedBackup, BACKUP_V3);
+    if (current || previous || HasPrefix(envelopeText, BACKUP_V2_PREFIX)) {
+        const char* prefix = current    ? BACKUP_V4_PREFIX
+                             : previous ? BACKUP_V3_PREFIX
+                                        : BACKUP_V2_PREFIX;
         std::string members = HasPrefix(envelopeText, prefix)
             ? envelopeText.substr(std::char_traits<char>::length(prefix)) : std::string();
         envelopeValid = envelope.parseEscaped(members) &&
-                        envelope["backup_version"] == (current ? "3" : "2");
+                        envelope["backup_version"] == (current ? "4" : previous ? "3" : "2");
         SecureMemory::Cleanse(members);
     } else {
         // Original unescaped envelope.
@@ -1210,8 +1378,10 @@ bool EncryptedDatabase::importBackup(const std::string& backup_path, const std::
     SimpleJSON importedDatabase;
     bool lossless = true;
     if (!envelopeValid ||
-        !(current ? DecodeDatabase(databasePayload, true, importedDatabase)
-                  : DecodeOlderDatabase(databasePayload, importedDatabase, lossless)) ||
+        !(current || previous
+              ? DecodeDatabase(databasePayload, current ? CONTENT_V6_BACKUP : CONTENT_V4,
+                               importedDatabase)
+              : DecodeOlderDatabase(databasePayload, importedDatabase, lossless)) ||
         !lossless) {
         SecureMemory::Cleanse(databasePayload);
         CleanseJson(importedDatabase);
@@ -1219,9 +1389,11 @@ bool EncryptedDatabase::importBackup(const std::string& backup_path, const std::
         return false;
     }
 
-    // The browsers approved now stay approved.
+    // The browsers approved now stay approved. Backups made before cards existed cannot
+    // hold any, so restoring one must not delete the cards saved since.
     for (const auto& [key, value] : database_json_.data) {
-        if (HasPrefix(key, BROWSER_KEY_PREFIX)) {
+        if (HasPrefix(key, BROWSER_KEY_PREFIX) ||
+            (!current && HasPrefix(key, CARD_KEY_PREFIX))) {
             importedDatabase.data[key] = value;
         }
     }

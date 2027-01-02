@@ -175,6 +175,7 @@ void DatabaseManagerWindow::render() {
         renderDeleteConfirmation();
         renderBackupPopups();
         renderStatisticsPopup();
+        cards_.Draw(*database_, [this](const std::string& secret) { return copySecret(secret); });
         if (csv_import_.Draw(*database_)) {
             updateFilteredEntries();
         }
@@ -221,6 +222,11 @@ void DatabaseManagerWindow::renderToolbar() {
         // Opens the new-entry form with the generated password already filled in.
         clearInputFields();
         show_add_entry_popup_ = generatePassword();
+    }
+
+    SameLineIfFits("Cards");
+    if (ImGui::Button("Cards")) {
+        cards_.Open();
     }
 }
 
@@ -339,7 +345,11 @@ void DatabaseManagerWindow::renderEntryDetails() {
             }
             SameLineIfFits("Copy Password");
             if (ImGui::Button("Copy Password")) {
-                copyPassword(record.password);
+                if (copySecret(record.password)) {
+                    showSuccess("Password copied; the clipboard is cleared in 30 seconds");
+                } else {
+                    showError("Failed to copy the password");
+                }
             }
         }
         
@@ -710,14 +720,13 @@ void DatabaseManagerWindow::selectEntry(const EncryptedDatabase::EntrySummary& e
     SecureMemory::Cleanse(verification_password_);
 }
 
-void DatabaseManagerWindow::copyPassword(const std::string& password) {
-    if (!copied_password_.assign(password)) {
-        showError("Failed to copy the password");
-        return;
+bool DatabaseManagerWindow::copySecret(const std::string& secret) {
+    if (!copied_password_.assign(secret)) {
+        return false;
     }
     ImGui::SetClipboardText(copied_password_.get().c_str());
     clipboard_clear_time_ = std::chrono::steady_clock::now() + CLIPBOARD_CLEAR_DELAY;
-    showSuccess("Password copied; the clipboard is cleared in 30 seconds");
+    return true;
 }
 
 void DatabaseManagerWindow::expireCopiedPassword() {
@@ -914,6 +923,7 @@ void DatabaseManagerWindow::clearSensitiveUiState() {
     SecureMemory::Cleanse(verification_password_);
     clearBackupSensitiveState();
     csv_import_.Clear();
+    cards_.Clear();
     password_verified_ = false;
     reveal_password_ = false;
 }

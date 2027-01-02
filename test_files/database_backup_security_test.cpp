@@ -89,8 +89,8 @@ int main() {
                           "export authenticated backup");
         const std::vector<uint8_t> validBackup = ReadAll(backupPath);
         success &= Expect(validBackup.size() > 8 &&
-                          std::string(validBackup.begin(), validBackup.begin() + 8) == "PQCBKP03",
-                          "write PQCBKP03 magic and versioned container");
+                          std::string(validBackup.begin(), validBackup.begin() + 8) == "PQCBKP04",
+                          "write PQCBKP04 magic and versioned container");
         success &= Expect(!ContainsText(validBackup, alice.email) &&
                           !ContainsText(validBackup, alice.password),
                           "backup does not expose database fields in plaintext");
@@ -205,7 +205,7 @@ int main() {
                 success &= Expect(reopened.importBackup(path.string(), recoveryKey) &&
                                   restoresBob(), "restore an older backup");
                 success &= Expect(ReadAll(path) == backupBytes &&
-                                  LegacyFixture::Magic(databasePath) == "PQCDB005",
+                                  LegacyFixture::Magic(databasePath) == "PQCDB006",
                                   "restore writes the current format and keeps the backup file");
             }
         }
@@ -214,11 +214,64 @@ int main() {
         const fs::path mixedPath = testRoot / "mixed.pqcbak";
         const auto liveBytes = ReadAll(databasePath);
         success &= Expect(LegacyFixture::WriteContainer(
-                              mixedPath, "PQCBKP03", 3, recoveryKey,
+                              mixedPath, "PQCBKP04", 4, recoveryKey,
                               LegacyFixture::Bytes("PQCBKJSON2\n{}"), 131072) &&
                           !reopened.importBackup(mixedPath.string(), recoveryKey) &&
                           ReadAll(databasePath) == liveBytes && restoresBob(),
                           "reject older content in a current backup");
+
+        // Cards: part of new backups, and kept when an older backup cannot hold them
+        EncryptedDatabase::Card card;
+        card.label = "Card";
+        card.number = "4242424242424242"; // Published test number
+        card.exp_month = "08";
+        card.exp_year = "2031";
+        card.created_at = "100";
+        const fs::path cardPath = testRoot / "cards.pqcbak";
+        success &= Expect(reopened.addCard(card) &&
+                          reopened.exportBackup(cardPath.string(), recoveryKey) &&
+                          !ContainsText(ReadAll(cardPath), card.number),
+                          "export a card without exposing its number");
+        EncryptedDatabase::Card restored;
+        success &= Expect(reopened.deleteCard(card.id) &&
+                          reopened.importBackup(cardPath.string(), recoveryKey) &&
+                          reopened.getCard(card.id, restored) && restored.number == card.number,
+                          "restore a card");
+        const auto writePrevious = [&](const SimpleJSON& root, const std::string& container,
+                                       const std::string& content) {
+            SimpleJSON envelope;
+            envelope["backup_version"] = container;
+            envelope["created_at"] = "100";
+            envelope["database_payload"] =
+                "PQCDBJSON" + content + "\n" + root.toEscapedString();
+            return LegacyFixture::WriteContainer(
+                mixedPath, "PQCBKP0" + container, static_cast<std::uint32_t>(container[0] - '0'),
+                recoveryKey, LegacyFixture::Bytes("PQCBKJSON" + container + "\n" +
+                                                  envelope.toEscapedString()), 131072);
+        };
+        SimpleJSON root;
+        root["version"] = "4.0";
+        root["created_at"] = "100";
+        root["algorithm"] = "scrypt/AES-256-GCM";
+        success &= Expect(writePrevious(root, "3", "4") &&
+                          reopened.importBackup(mixedPath.string(), recoveryKey) &&
+                          reopened.listEntries().empty() && reopened.listCards().size() == 1,
+                          "restoring PQCBKP03 keeps the cards saved since");
+        root["version"] = "6.0";
+        success &= Expect(writePrevious(root, "3", "6") &&
+                          !reopened.importBackup(mixedPath.string(), recoveryKey) &&
+                          reopened.listCards().size() == 1, "PQCBKP03 cannot hold content 6.0");
+        success &= Expect(writePrevious(root, "4", "6") &&
+                          reopened.importBackup(mixedPath.string(), recoveryKey) &&
+                          reopened.listCards().empty(), "a new backup replaces the cards");
+        SimpleJSON browser;
+        browser["name"] = "n";
+        browser["token_hash"] = std::string(64, 'a');
+        browser["created_at"] = "1";
+        root["browser_" + std::string(32, 'a')] = browser.toEscapedString();
+        success &= Expect(writePrevious(root, "4", "6") &&
+                          !reopened.importBackup(mixedPath.string(), recoveryKey) &&
+                          reopened.listBrowsers().empty(), "a backup cannot approve a browser");
     } catch (const std::exception& error) {
         std::cerr << "FAILED with exception: " << error.what() << std::endl;
         success = false;
