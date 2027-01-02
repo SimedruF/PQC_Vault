@@ -192,7 +192,7 @@ sudo apt-get install -y g++-mingw-w64-x86-64-posix cmake ninja-build make perl c
 ./release/build_windows.sh   # result: build/windows-mingw/app/PQCWallet.exe
 ```
 
-CI also has a build with Visual Studio, vcpkg and Ninja. The files under `windows/` are
+CI also has a build with Visual Studio 2022 and vcpkg. The files under `windows/` are
 helper scripts for that toolchain.
 
 ## Releases
