@@ -432,6 +432,7 @@ void DatabaseManagerWindow::renderEntryForm(bool editing) {
                      sizeof(new_password_), passwordFlags);
     ImGui::InputText("Confirm Password", confirm_password_, sizeof(confirm_password_),
                      passwordFlags);
+    ImGui::Checkbox("Show passwords", &show_passwords_);
     if (editing) {
         ImGui::TextDisabled("Leave both empty to keep the current password.");
     }
